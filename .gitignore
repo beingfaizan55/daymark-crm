@@ -1,0 +1,26 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.sqlite3*
+node_modules/
+
+# Private local data and configuration
+.env
+.env.*
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+private-backups/
+*.pem
+*.key
+
+# Local builds, screenshots and temporary files
+*.zip
+previews/
+tmp/
+output/*
+!output/pdf/
+output/pdf/*
+!output/pdf/Daymark-sample.pdf
+!output/pdf/Daymark-invoice.pdf

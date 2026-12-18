@@ -1,0 +1,6 @@
+Client,Mailbox,Company,Stage,Amount,Next step,Due,Campaign ID
+Morgan West,morgan@example.test,Westside,Proposal,1250.50,Call back,2027-03-04,1
+Duplicate,MORGAN@example.test,Eastside,New,10,,,2
+Bad date,date@example.test,South,New,500,Call,2027-02-29,3
+No email,,North,New,250,,,4
+Avery Chen,avery@example.test,Oak,New,750,Send brief,2027-03-06,5
