@@ -493,3 +493,36 @@ nav button{overflow-wrap:anywhere;min-width:0;text-align:left}
  .pipeLaneHead .between{margin-top:0}
  .pipeJump{padding-bottom:9px}
 }
+
+/* Lead workflows */
+.flowPage,.flowRule,.flowBlock,.flowCondition,.flowPath>span,#saveFlow,#flowConditions{min-width:0;overflow-wrap:anywhere}
+.flowRule,.flowBlock{padding:16px;border:1px solid var(--line);border-radius:13px;background:#f8fbfa}
+.flowPath{display:grid;grid-template-columns:54px minmax(0,1fr);gap:9px}
+.flowPath b{color:var(--green)}
+.flowFlag{padding:4px 11px;border-radius:18px;background:#e5ebea;font-size:12px;font-weight:600}
+.flowFlag.live{background:var(--mint);color:#184c40}
+.flowCondition{display:grid;grid-template-columns:1.1fr 2fr auto;align-items:end;gap:10px}
+.flowCompare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}
+#saveFlow [hidden]{display:none}
+@media(max-width:600px){.flowCondition{grid-template-columns:minmax(0,1fr)}.flowBlock,.flowRule{padding:12px}.flowCondition button{justify-self:end}}
+
+/* Shared inbox */
+.chatPage,.chatSide,.chatMain,.chatStream,.chatLayout,.chatRow,.chatNext,#chatCompose,#chatRows{min-width:0;overflow-wrap:anywhere}
+.chatLayout.card{display:grid;grid-template-columns:minmax(245px,31%) minmax(0,1fr);padding:0;overflow:hidden}
+.chatSide,.chatMain{padding:20px;align-content:start}
+.chatSide{background:#f8fbfa;border-right:1px solid var(--line)}
+.chatRow{background:transparent;padding:14px 10px;gap:9px}
+.chatRow .grow{overflow:hidden}.chatRow p,.chatRow b{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.chatRow p{font-size:13px;margin-top:4px}
+.chatRow.selected{background:#dcf5eb;border-radius:10px}
+#chatRows{max-height:590px;overflow:auto}
+.chatStream{padding:15px;background:#f6f8f7;display:flex;flex-direction:column;gap:13px;min-height:155px;max-height:380px;overflow:auto;border-radius:12px}
+.chatBubble{align-self:flex-start;background:white;border:1px solid var(--line);border-radius:12px;padding:11px 15px;max-width:92%}
+.chatBubble div{white-space:pre-wrap;margin:5px 0}
+.chatBubble.chatOut{align-self:flex-end;background:#ddf6ea}
+.chatPrivate,.chatNext{background:#fffae9;border:1px solid #f1e4b6}
+.chatNext{padding:12px;border-radius:12px}
+#chatCompose [hidden]{display:none}
+#chatCompose{gap:10px}
+.chatEmpty{background:linear-gradient(110deg,#fff,#e9fbf2);padding:38px;min-height:235px;align-content:center}
+@media(max-width:950px){.chatLayout.card{grid-template-columns:minmax(0,1fr)}.chatSide,.chatMain{padding:14px}.chatSide{border-right:0;border-bottom:1px solid var(--line);gap:9px}#chatRows{max-height:180px}.chatPage .flex{gap:5px}.chatBubble{max-width:100%}}

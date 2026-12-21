@@ -28,6 +28,10 @@ async function run(){
     assert(url,'Server failed to start');
     browser=await chromium.launch(process.env.CHROME ? {executablePath:process.env.CHROME} : {});
     for(const width of [1366,390]){
+      await require('./inbox.cjs')(browser,url,width);
+      if(process.env.INBOX_ONLY)continue;
+      await require('./flows.cjs')(browser,url,width);
+      if(process.env.FLOWS_ONLY)continue;
       await require('./pipeline.cjs')(browser,url,width);
       if(process.env.PIPELINE_ONLY)continue;
       await require('./leads.cjs')(browser,url,width);

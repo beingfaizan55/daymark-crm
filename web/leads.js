@@ -269,6 +269,10 @@ async function submitLead(form,b){
     const values=Object.fromEntries(t.fields.filter(f=>b[f.key]!==undefined).map(f=>[f.key,b[f.key]]));
     payload={...b,kind:t.key,revision:data.leadRevision,values,id:r?.id||0,version:r?.version,
       contactId:r?.contactId||Number(b.contactId),owner:b.owner==='auto'?'auto':Number(b.owner)};
+    if(!r&&form.dataset.chatThread){
+      payload.chatThread=Number(form.dataset.chatThread);
+      payload.chatVersion=chatCurrent().version;
+    }
     if(!r&&payload.contactId)payload.email=leadPeople().find(p=>p.contactId===payload.contactId).email;
   }else if(form.id==='leadNote')payload={...leadIdentity(r),...b};
   else payload={...leadIdentity(r),moduleRevision:data.moduleRevision,destination:b};

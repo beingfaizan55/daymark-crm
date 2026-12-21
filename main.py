@@ -1,7 +1,11 @@
 """Daymark CRM. SQLite pilot or PostgreSQL deployment."""
 import customers
+import channels
+import conversations
 import modules
 import leads
+import lead_flows
+import logging
 import outbox
 import sales_docs
 import billing
@@ -35,18 +39,42 @@ if PUBLIC_HOST and (not PG or not re.fullmatch(r"[a-z0-9.-]+", PUBLIC_HOST)):
 if PG:
     import postgres
 
+def check_idle_leads():
+    with connection() as db:
+        orgs = [r["id"] for r in db.execute("SELECT id FROM org WHERE suspended=0 AND industry IS NOT NULL")]
+    for org in orgs:
+        try:
+            with connection() as db:
+                if PG:
+                    db.scope(org, 0)
+                config = workflows.settings(db, org)
+                if any(r["enabled"] and r["trigger"] == "idle" for r in config.get("flows", [])):
+                    lead_flows.tick(db, workspace(db, org), time.time())
+        except Exception:
+            logging.exception("Workflow check failed for workspace %s", org)
+
+
+async def workflow_clock():
+    while True:
+        try:
+            await asyncio.to_thread(check_idle_leads)
+        except Exception:
+            logging.exception("Workflow scheduler failed")
+        await asyncio.sleep(60)
+
+
 @asynccontextmanager
 async def lifespan(app):
-    if PG:
-        yield
-        return
-    worker=asyncio.create_task(operations.scheduled(DB))
+    workers = [asyncio.create_task(workflow_clock())]
+    if not PG:
+        workers.append(asyncio.create_task(operations.scheduled(DB)))
     try:
         yield
     finally:
-        worker.cancel()
-        with suppress(asyncio.CancelledError):
-            await worker
+        for worker in workers:
+            worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await worker
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=[PUBLIC_HOST] if PUBLIC_HOST else ["localhost", "127.0.0.1", "testserver"])
@@ -131,6 +159,7 @@ else:
         workflows.setup(db)
         modules.setup(db)
         leads.setup(db)
+        conversations.setup(db)
 
 def check(ok, reason, code=400):
     if not ok:
@@ -550,6 +579,10 @@ def export_csv(records, fields):
 
 @app.middleware("http")
 async def headers(request,call_next):
+    # The Meta verification handshake carries a secret in its query string.
+    if request.url.path.startswith("/hooks/") and request.method=="GET":
+        request.state.channel_query=request.query_params
+        request.scope["query_string"]=b""
     if PUBLIC_HOST and request.url.scheme != "https":
         return JSONResponse({"detail":"HTTPS required."}, status_code=400)
     response=await call_next(request)
@@ -560,6 +593,42 @@ async def headers(request,call_next):
     response.headers["X-Frame-Options"]="DENY"
     response.headers["Content-Security-Policy"]="default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'"
     return response
+
+@app.get("/hooks/{org}/meta")
+def verify_channel(org:int, request:Request):
+    params=request.state.channel_query
+    token=channels.config(org).get("verify","")
+    check(token and params.get("hub.mode")=="subscribe" and
+          secrets.compare_digest(token.encode(),params.get("hub.verify_token","").encode()),
+          "Channel unavailable.",403)
+    return Response(params.get("hub.challenge",""),media_type="text/plain")
+
+
+def save_incoming(org, events):
+    with connection() as db:
+        workspace(db,org)
+        if PG:
+            db.scope(org,0)
+        return conversations.ingest(db,org,events,string)
+
+
+@app.post("/hooks/{org}/{provider}")
+async def receive_message(org:int,provider:str,request:Request):
+    check(provider in ("meta","sms") and 0<org<2**63,"Channel unavailable.",404)
+    raw=bytearray()
+    async for chunk in request.stream():
+        check(len(raw)+len(chunk)<=1048576,"Message too large.",413)
+        raw.extend(chunk)
+    config=channels.config(org)
+    if provider=="meta":
+        events=channels.meta_events(config,bytes(raw),request.headers.get("X-Hub-Signature-256",""))
+    else:
+        events=channels.sms_events(config,bytes(raw),str(request.url),request.headers.get("X-Twilio-Signature",""))
+    await asyncio.to_thread(save_incoming,org,events)
+    if provider=="sms":
+        return Response("<Response/>",media_type="application/xml")
+    return {"ok":True}
+
 
 @app.post("/api/{action}")
 def api(action:str, request:Request, b:dict):
@@ -617,6 +686,21 @@ def api(action:str, request:Request, b:dict):
                 except (OSError,sqlite3.Error,ValueError):
                     raise HTTPException(503,"Backup failed. Check disk space, database health and permissions.")
             return operations.dashboard(db,None if PG else DB)
+        if action=="chatSync":
+            check(u["role"]=="Owner","Owner access required.",403)
+            db.commit()
+            messages=channels.fetch_mail(channels.config(org))
+            if not PG:
+                db.execute("BEGIN IMMEDIATE")
+            workspace(db,org)
+            current=db.execute(session_sql,(token,time.time())).fetchone()
+            check(current and current["org"]==org and current["id"]==u["id"] and current["role"]=="Owner",
+                  "Session changed. Sign in again.",401)
+            if PG:
+                db.scope(org,u["id"])
+            return dict(count=conversations.ingest(db,org,messages,string))
+        if action in conversations.ACTIONS:
+            return conversations.handle(db,u,action,b,string,log)
         if action in modules.ACTIONS:
             return modules.handle(db,u,cfg,action,b,setting_label,string,custom_values,log)
         if action=="changeAccess":
@@ -635,8 +719,15 @@ def api(action:str, request:Request, b:dict):
         staff=[dict(id=x["id"],name=x["name"],role=x["role"],grants=workflows.permissions(x))
                for x in db.execute("SELECT id,name,role,grants FROM member WHERE org=?",(org,))]
         owners=[0]+[x["id"] for x in staff if x["role"] not in ("Suspended","Viewer")]
-        if action in leads.ACTIONS:
+        if action=="dismissAlert":
+            alerts=automation.get("alerts",{}).get(str(u["id"]),[])
+            alerts[:]=[a for a in alerts if a["key"]!=b.get("key")]
+            workflows.store(db,org,automation)
+            return {}
+        if action in leads.ACTIONS or action in lead_flows.ACTIONS:
             assignable={x["id"]:x["name"] for x in sorted(staff,key=lambda x:x["id"]) if x["id"] in owners}
+            if action in lead_flows.ACTIONS:
+                return lead_flows.manage(db,u,cfg,action,b,assignable,string,log)
             return leads.handle(db,u,cfg,action,b,assignable,
                                 (setting_label,string,address,due_date,custom_values,log,set_tasks))
         companies={x["id"]:dict(x) for x in db.execute(
@@ -674,7 +765,7 @@ def api(action:str, request:Request, b:dict):
                 sessions=db.execute("SELECT COUNT(*) AS n FROM session WHERE member=?", (u["id"],)).fetchone()["n"],
                 hasRecovery=bool(db.execute("SELECT 1 FROM recovery WHERE member=?", (u["id"],)).fetchone()))
             return dict(**leads.state(db,cfg),**modules.state(db,u,cfg),cfg=cfg,industries=templates if u["role"]=="Owner" else {},
-                        automation=automation,inbox=workflows.inbox(db,u,recs,automation),invoices=billing.listing(db,org) if u["role"]=="Owner" else [],documents=sales_docs.listing(db,org),companies=list(companies.values()),me=u["id"],account=account,staff=staff,stages=stages,records=list(recs.values()),logs=logs,today=str(date.today()))
+                        automation=workflows.public_settings(automation,u["role"]=="Owner"),inbox=workflows.inbox(db,u,recs,automation),invoices=billing.listing(db,org) if u["role"]=="Owner" else [],documents=sales_docs.listing(db,org),companies=list(companies.values()),me=u["id"],account=account,staff=staff,stages=stages,records=list(recs.values()),logs=logs,today=str(date.today()))
         if action in ("save","remove"):
             key=b.get("id",0)
             check(type(key) is int and (key in recs or (key==0 and action=="save")),"Record unavailable.",404)
@@ -745,6 +836,8 @@ def api(action:str, request:Request, b:dict):
                 customers.event(db,org,cid,u["name"],"Removed deal · "+(recs[key]["title"] or f"#{key}"))
             else:
                 check(not b.get("keepContact"),"The other deals changed. Reload before deleting.",409)
+                check(not db.execute("SELECT id FROM conversation WHERE org=? AND contact=?",(org,cid)).fetchone(),
+                      "Unlink the contact in Inbox before deleting the last deal.",409)
                 db.execute("DELETE FROM contact WHERE org=? AND id=?",(org,cid))
             log(db,u,"Removed deal for "+recs[key]["name"])
         elif action=="invite":

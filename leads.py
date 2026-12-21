@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 import json
 import re
 import secrets
+import time
 
 import customers
 import modules
@@ -362,6 +363,14 @@ def handle(db,user,cfg,action,b,staff,helpers):
             name=text(b.get("name",""),254)
             require(name,"Enter the contact name.")
             cid=customers.new_contact(db,org,dict(name=name,email=email,company=text(b.get("company",""),254)))
+    if not old and "chatThread" in b:
+        require(type(b["chatThread"]) is int, "Invalid conversation.")
+        chat=db.execute("SELECT * FROM conversation WHERE org=? AND id=?",(org,b["chatThread"])).fetchone()
+        require(chat and chat["version"]==b.get("chatVersion") and chat["contact"] in (None,cid),
+                "Conversation changed. Check the linked contact.",409)
+        require(chat["channel"]!="Email" or chat["address"]==email,"Use the conversation email.")
+        db.execute("UPDATE conversation SET contact=?,version=version+1 WHERE org=? AND id=?",(cid,org,chat["id"]))
+        customers.event(db,org,cid,user["name"],f'Linked conversation #{chat["id"]}')
     if action=="saveLead":
         title=text(b.get("title",""),160)
         stage=b.get("stage")
@@ -407,12 +416,16 @@ def handle(db,user,cfg,action,b,staff,helpers):
         description="Converted · "+("Deal" if result["target"]=="deal" else "Module record")+f' #{result["id"]}'
     events.append(dict(actor=user["name"],at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),description=description))
     record["events"]=events
+    record["activityAt"]=time.time()
+    record.pop("timers",None)
     if old:
         db.execute("UPDATE lead SET data=?,version=version+1,updated=CURRENT_TIMESTAMP WHERE id=? AND org=?",
                    (json.dumps(record),lid,org))
     else:
         lid=db.execute("INSERT INTO lead(org,contact,kind,data) VALUES(?,?,?,?) RETURNING id",
                        (org,cid,key,json.dumps(record))).fetchone()["id"]
+    import lead_flows
+    lead_flows.on_save(db,org,t,lid,record,old,action,staff)
     message=f'Lead #{lid} · {record["title"]} · {description}'
     customers.event(db,org,cid,user["name"],message)
     log(db,user,f'Lead #{lid} · {record["stage"]}')

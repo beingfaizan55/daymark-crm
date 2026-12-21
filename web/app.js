@@ -3,6 +3,8 @@ const hosted=location.protocol==='https:';
 const root=document.querySelector('#root'), modal=document.querySelector('#modal'), toast=document.querySelector('#toast');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const paths={
+  Inbox:'M3 5h18v14H3z M3 6l9 7 9-7',
+  Workflows:'M3 3h7v6H3z M14 15h7v6h-7z M6 9v9h8 M11 15l3 3-3 3',
   Leads:'M3 4h18l-7 8v7l-4 2v-9z',
   Modules:'M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M17 14v6 M14 17h6',
   menu:'M3 5h18M3 12h18M3 19h18',
@@ -583,6 +585,7 @@ async function customer(cid){
     ${deals.map(d=>`<button class="row" data-act="edit" data-val="${d.id}"><span class="grow"><b>${esc(dealName(d))}</b>
     <small>${esc(d.stage)} · ${esc(person(d.owner))}</small></span>${money(d.amount)}${icon('arrow')}</button>`).join('')}</section>
     ${owner?btn('mail','Customer email','',cid):''}
+    ${me.role!=='Viewer'?btn('chatNew','Open shared conversation','',cid):''}
     <details><summary>Documents</summary><div class="stack">
     ${documentRows(data.documents.filter(d=>deals.some(r=>r.id===d.deal)))}
     ${deals.length?btn('newDoc','New document','',r.id):''}</div></details>
@@ -985,11 +988,11 @@ function editAccess(id){
 }
 function reminderRows(){
   const {items,muted,today}=data.inbox;
-  return `<div class="between wrap"><h2>My reminders · ${items.length}</h2>${muted?btn('restoreReminders','Undo all snoozes'):''}</div>
-    ${items.map(t=>`<div class="row wrap"><div class="grow"><b>${esc(t.step||'Follow up')}</b>
+  return `<div class="between wrap"><h2>My reminders · ${items.length+data.inbox.alerts.length+data.inbox.chats.length}</h2>${muted?btn('restoreReminders','Undo all snoozes'):''}</div>
+    ${chatNotices()}${flowAlerts()}${items.map(t=>`<div class="row wrap"><div class="grow"><b>${esc(t.step||'Follow up')}</b>
       <small>${esc(t.name)} · ${esc(t.title||'Deal #'+t.deal)}${t.unassigned?' · Unassigned':''}</small>
       <small>${t.due<today?'Overdue · ':t.due===today?'Today · ':''}${day(t.due)}</small></div>
-      ${btn('openReminder','Open','',t.key)}${btn('muteReminder','Snooze until tomorrow','flat',t.key)}</div>`).join('')||empty('No reminders due in your notice period.')}`;
+      ${btn('openReminder','Open','',t.key)}${btn('muteReminder','Snooze until tomorrow','flat',t.key)}</div>`).join('')||(data.inbox.chats.length||data.inbox.alerts.length?'':empty('No reminders due in your notice period.'))}`;
 }
 function remindersPage(){
   const {lead,rules}=data.automation;
@@ -1006,7 +1009,7 @@ function remindersPage(){
 function updateInbox(inbox){
   data.inbox=inbox;
   const count=document.querySelector('#reminderCount'),box=document.querySelector('#myInbox');
-  const total=inbox.items.length+dateNotices().length+dueLeads().length;
+  const total=inbox.items.length+inbox.alerts.length+inbox.chats.length+dateNotices().length+dueLeads().length;
   if(count)count.textContent=total||'';
   const bell=root.querySelector('.bell');
   if(bell){bell.querySelector('i')?.remove();if(total)bell.insertAdjacentHTML('beforeend','<i></i>')}
@@ -1019,7 +1022,7 @@ setInterval(async()=>{
     const inbox=await api('reminders');
     if(data!==current||old!==data.inbox)return;
     const keys=new Set(old.items.map(t=>t.key));
-    if(inbox.items.some(t=>!keys.has(t.key)))notice('New follow-ups in Reminders');
+    if(inbox.chats.some(a=>!old.chats.some(x=>x.thread===a.thread&&x.mentions===a.mentions&&x.due===a.due))||inbox.items.some(t=>!keys.has(t.key))||inbox.alerts.some(a=>!old.alerts.some(x=>x.key===a.key)))notice('New follow-ups in Reminders');
     updateInbox(inbox);
   }catch{/* Keep the current view while offline. */}
 },60000);
@@ -1067,6 +1070,8 @@ function section(){
   const rs=data.records;
   if(moduleByKey(page))return modulePage(moduleByKey(page));
   switch(page){
+    case 'Inbox':return chatPage();
+    case 'Workflows':return flowsPage();
     case 'Leads':return leadPage();
     case 'Modules':return modulesPage();
     case 'Overview':return overview();
@@ -1091,17 +1096,18 @@ function paint(){
   if(data.onboarding)return industrySetup();
   const currentModule=moduleByKey(page);
   const enabled=activeModules();
-  const reminders=data.inbox.items.length+dateNotices().length+dueLeads().length;
+  const reminders=data.inbox.items.length+data.inbox.alerts.length+data.inbox.chats.length+dateNotices().length+dueLeads().length;
   document.title=pageTitle(page)+' · Daymark';
-  const nav=['Overview',...(data.leadTypes.length?['Leads']:[]),...enabled.map(m=>m.key),...(owner?['Modules']:[]),'Contacts','Companies','Pipeline','Follow-ups','Reminders','Calendar','Reports','Documents',...(owner?['Billing']:[]),...(can('import')?['Import']:[]),...(data.account.operator?['Admin']:[]),'Team','Activity',...(owner?['Settings']:[]),'Account'];
-  const hints={Leads:'Track enquiries from first contact to conversion.',Modules:'Choose what your team can see and manage.',Billing:'Owner view · Manual payment records in '+data.cfg.currency,Documents:'Proposals, quotations and files linked to your deals.',Account:'Manage your own sign-in and recovery options.',Settings:'Changes apply to everyone in this workspace.',Reports:'Sales outcomes by close date and current owner.',Calendar:'Review module dates and schedule follow-ups.','Overview':day(data.today)+' · '+data.cfg.name,'Contacts':'Open a contact’s history to review deals and record interactions.',Companies:'Manage companies and their linked contacts.','Pipeline':me.role==='Viewer'?'Browse deals and lead pipelines.':'Drag cards or use Move to change stages.','Follow-ups':'Open a record to update the next action.','Import':'Review each row before saving.','Activity':'Last 40 workspace events','Team':'Workspace roles and invitations.',Admin:'Super admin · Manage workspace access and review activity.',Reminders:'Open deals assigned to you'+(owner?' and unassigned deals':'')+'. Snoozing leaves due dates unchanged.'};
+  const nav=['Overview','Inbox',...(data.leadTypes.length?['Leads',...(owner?['Workflows']:[])]:[]),...enabled.map(m=>m.key),...(owner?['Modules']:[]),'Contacts','Companies','Pipeline','Follow-ups','Reminders','Calendar','Reports','Documents',...(owner?['Billing']:[]),...(can('import')?['Import']:[]),...(data.account.operator?['Admin']:[]),'Team','Activity',...(owner?['Settings']:[]),'Account'];
+  const hints={Inbox:'Shared messages, calls and follow-ups.',Workflows:'Automate lead assignment, follow-ups and team alerts.',Leads:'Track enquiries from first contact to conversion.',Modules:'Choose what your team can see and manage.',Billing:'Owner view · Manual payment records in '+data.cfg.currency,Documents:'Proposals, quotations and files linked to your deals.',Account:'Manage your own sign-in and recovery options.',Settings:'Changes apply to everyone in this workspace.',Reports:'Sales outcomes by close date and current owner.',Calendar:'Review module dates and schedule follow-ups.','Overview':day(data.today)+' · '+data.cfg.name,'Contacts':'Open a contact’s history to review deals and record interactions.',Companies:'Manage companies and their linked contacts.','Pipeline':me.role==='Viewer'?'Browse deals and lead pipelines.':'Drag cards or use Move to change stages.','Follow-ups':'Open a record to update the next action.','Import':'Review each row before saving.','Activity':'Last 40 workspace events','Team':'Workspace roles and invitations.',Admin:'Super admin · Manage workspace access and review activity.',Reminders:'Open deals assigned to you'+(owner?' and unassigned deals':'')+'. Snoozing leaves due dates unchanged.'};
   root.innerHTML=`<div class="shell"><aside><div class="flex">${btn('allPages',icon('menu')+'<span class="sr">All pages</span>','allPages')}${logo}</div><div class="org"><b>${esc(data.cfg.name)}</b><small>${esc(data.cfg.industry||data.cfg.template)}</small></div><nav>${nav.map(p=>({Overview:'Workspace',Reports:'Business',Team:'People & access'}[p]?'<div class="navLabel">'+({Overview:'Workspace',Reports:'Business',Team:'People & access'}[p])+'</div>':'')+btn('page',icon(p)+esc(pageTitle(p))+(p==='Reminders'?'<span id="reminderCount">'+(reminders||'')+'</span>':''),p===page?'active':'',p)).join('')}</nav><div class="bottom"><div class="flex">${avatar(me.name,0)}<div class="grow">${esc(me.name)}<small>${me.role} · Local pilot</small></div></div>${btn('logout',icon('exit')+'Sign out','exit')}</div></aside>
     <div class="content"><div class="tools">
       ${btn('finder',icon('search')+'Search workspace <kbd>Ctrl K</kbd>','finder')}
       <div class="flex">${btn('page',icon('Reminders')+'<span class="sr">Reminders</span>'+(reminders?'<i></i>':''),'bell','Reminders')}
       ${btn('page',avatar(me.name,0)+'<span class="sr">My account</span>','profile','Account')}</div>
     </div><header class="between"><div><h1>${esc(pageTitle(page))}</h1><p>${esc(currentModule?data.cfg.industry||data.cfg.template:hints[page])}</p></div>
-    <div class="flex">${can('export')&&page==='Contacts'?btn('export',icon('Export')+'Export CSV'):''} ${page==='Pipeline'?pipelineActions():page==='Leads'?(me.role==='Viewer'?'':btn('leadOpen',icon('plus')+'New lead','primary',0)):currentModule?(currentModule.editable?btn('moduleItem',icon('plus')+'Add record','primary',page):''):page==='Modules'?btn('configureModule',icon('plus')+'New module','primary'):page==='Companies'?btn('company',icon('plus')+'Add company','primary',0):['Settings','Account','Documents','Billing','Admin'].includes(page)?'':btn('edit',icon('plus')+'Add contact','primary')}</div></header>${section()}</div></div>`;
+    <div class="flex">${can('export')&&page==='Contacts'?btn('export',icon('Export')+'Export CSV'):''} ${page==='Inbox'?(me.role==='Viewer'?'':btn('chatNew',icon('plus')+'New conversation','primary')):page==='Workflows'?btn('flowEdit',icon('plus')+'New workflow','primary'):page==='Pipeline'?pipelineActions():page==='Leads'?(me.role==='Viewer'?'':btn('leadOpen',icon('plus')+'New lead','primary',0)):currentModule?(currentModule.editable?btn('moduleItem',icon('plus')+'Add record','primary',page):''):page==='Modules'?btn('configureModule',icon('plus')+'New module','primary'):page==='Companies'?btn('company',icon('plus')+'Add company','primary',0):['Settings','Account','Documents','Billing','Admin'].includes(page)?'':btn('edit',icon('plus')+'Add contact','primary')}</div></header>${section()}</div></div>`;
+  if(page==='Inbox')chatPosition();
   if(page==='Pipeline')restorePipeline();
   const menu=root.querySelector('nav'),selected=menu.querySelector('.active');
   selected?.setAttribute('aria-current','page');
@@ -1120,9 +1126,15 @@ async function refresh(){
   data.byCompany=indexDeals(data.records,'companyId');
   me=data.staff.find(x=>x.id===data.me);owner=me.role==='Owner';
   document.body.classList.toggle('viewer',me.role==='Viewer');
-  if(page==='Leads'&&!data.leadTypes.length)page='Overview';
+  if(['Workflows','Leads'].includes(page)&&!data.leadTypes.length)page='Overview';
   if(page.startsWith('mod_')&&!moduleByKey(page)?.enabled)page='Overview';
-  if((!owner&&['Settings','Billing','Modules'].includes(page))||(page==='Import'&&!can('import'))||(page==='Admin'&&!data.account.operator))page='Overview';
+  if((!owner&&['Settings','Billing','Modules','Workflows'].includes(page))||(page==='Import'&&!can('import'))||(page==='Admin'&&!data.account.operator))page='Overview';
+  if(entering){chatId=0;chatFilter='All';chatQuery=chatChannel=''}
+  if(page==='Inbox'){
+    const snapshot=data, chat=await api('chatList',{thread:chatId});
+    if(snapshot!==data||page!=='Inbox')return;
+    data.chat=chat;chatId=chat.selected;
+  }
   if(page==='Admin')installation=await api('adminOverview');
   paint();
 }
@@ -1233,6 +1245,9 @@ async function reviewRows(){
     </tbody></table></div>`;
 }
 async function act(a,v,index){
+  if(a.startsWith('chat'))return chatAction(a,v);
+  if(a==='flowOpen'){await refresh();return leadEditor(Number(v))}
+  if(a.startsWith('flow'))return flowAction(a,v);
   if(['pipeAdd','pipeConfigure','pipeClear','pipeJump'].includes(a))return pipelineAction(a,v);
   if(a.startsWith('lead')||a==='addLeadField')return leadAction(a,v);
   if(['moduleItem','configureModule','moduleUp','moduleDown','addModuleField','deleteModuleItem','moduleFilter'].includes(a))return moduleAction(a,v);
@@ -1361,6 +1376,8 @@ async function act(a,v,index){
 }
 document.addEventListener('click',async e=>{
   const el=e.target.closest('[data-act]');if(!el||el.disabled)return;
+  if(el.dataset.act==='flowRemove'){el.closest('.flowCondition').remove();flowVisibility();return}
+  if(el.dataset.act==='flowAdd'){flowAction('flowAdd');return}
   if(el.dataset.act==='removeLeadField'){el.closest('.leadField').remove();leadConditions();return}
   if(el.dataset.act==='removeModuleField'){el.closest('.moduleField').remove();return}
   if(el.dataset.act==='removeLine'){
@@ -1380,6 +1397,8 @@ document.addEventListener('submit',async e=>{
   const form=e.target, b=Object.fromEntries(new FormData(form));
   const button=form.querySelector('button.primary');button.disabled=true;
   try{
+    if(form.id.startsWith('chat'))return await chatSubmit(form,b);
+    if(form.id==='saveFlow')return await saveFlow(form,b);
     if(['saveLead','saveLeadType','convertLead','leadNote'].includes(form.id)){
       await submitLead(form,b);
     }else if(form.id==='chooseIndustry'){
@@ -1441,6 +1460,7 @@ document.addEventListener('input',e=>{
   }
 });
 document.addEventListener('change',e=>{
+  if(e.target.form?.id==='saveFlow')return flowChange(e.target);
   if(['leadOwner','leadStatus','leadPipeline'].includes(e.target.name))filterLeads();
   if(e.target.name==='billStatus')filterInvoices();
   if(e.target.name==='docStatus')filterDocuments();

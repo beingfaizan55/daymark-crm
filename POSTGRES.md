@@ -2,6 +2,16 @@
 
 Daymark runs on SQLite by default. PostgreSQL is opt-in. Use fictional data until the deployment, access controls, recovery and data handling have been reviewed. This release has no managed identity provider, email verification or MFA.
 
+## Phase 4 upgrade
+
+For an existing database with modules and lead pipelines, stop the server, back up the database and apply the shared inbox tables once as schema owner. New installs include this step.
+
+```sh
+psql 'service=daymark_install' -v ON_ERROR_STOP=1 -1 -f inbox.sql
+```
+
+See [channel setup](INBOX.md) before connecting any dedicated business accounts.
+
 ## Rehearse with disposable data
 
 Install the PostgreSQL server utilities and use a non-root account. The test script creates a temporary cluster with a private Unix socket, disables TCP, imports an SQLite fixture, checks credentials and attachments, runs the API suite, checks the HTTPS configuration on loopback and removes the cluster.

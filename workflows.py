@@ -1,11 +1,12 @@
 """Workspace permissions, stage automations and personal reminders."""
 import hashlib
+import conversations
 import json
 from datetime import date,timedelta
 from customers import require
 
 ROLES=("Manager","Member","Viewer","Suspended")
-READ_ONLY={"state","history","downloadDocument","reminders","muteReminder","restoreReminders"}
+READ_ONLY={"chatList","dismissAlert","state","history","downloadDocument","reminders","muteReminder","restoreReminders"}
 GRANTS={"invite","import","export"}
 
 
@@ -54,6 +55,18 @@ def settings(db,org):
     return json.loads(row["settings"]) if row else dict(revision=0,lead=1,rules=[])
 
 
+def store(db, org, config):
+    db.execute("INSERT INTO automation VALUES(?,?) ON CONFLICT(org) DO UPDATE SET settings=excluded.settings",
+               (org, json.dumps(config)))
+
+
+def public_settings(config, owner):
+    fields = ["revision", "lead", "rules"]
+    if owner:
+        fields.extend(["flows", "flowRevision", "runs"])
+    return {k: config[k] for k in fields if k in config}
+
+
 def save_settings(db,user,body,stages,text,log):
     require(user["role"]=="Owner","Owner access required.",403)
     old=settings(db,user["org"])
@@ -71,8 +84,8 @@ def save_settings(db,user,body,stages,text,log):
         require(stage in stages[:-2] and stage not in result and step,"Choose a unique open stage and next step.")
         require(type(days) is int and 0<=days<=365,"Choose 0–365 days after entering the stage.")
         result[stage]=dict(stage=stage,step=step,days=days)
-    config=dict(revision=old["revision"]+1,lead=lead,rules=list(result.values()))
-    db.execute("INSERT INTO automation VALUES(?,?) ON CONFLICT(org) DO UPDATE SET settings=excluded.settings",(user["org"],json.dumps(config)))
+    config=dict(old,revision=old["revision"]+1,lead=lead,rules=list(result.values()))
+    store(db,user["org"],config)
     log(db,user,"Updated follow-up automation")
     return {}
 
@@ -132,4 +145,4 @@ def inbox(db,user,records,config,body=None):
         db.execute("INSERT INTO reminder_mute VALUES(?,?,?) ON CONFLICT(member,item) DO UPDATE SET until_day=excluded.until_day",(uid,item["key"],str(until)))
         items.remove(item)
         muted.add(item["key"])
-    return dict(items=sorted(items,key=lambda x:x["due"]),muted=len(muted),today=str(today))
+    return dict(chats=conversations.notices(db,user,today),alerts=config.get("alerts",{}).get(str(uid),[]),items=sorted(items,key=lambda x:x["due"]),muted=len(muted),today=str(today))

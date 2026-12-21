@@ -1,0 +1,55 @@
+const assert=require('node:assert/strict');
+module.exports=async function checkWorkflows(browser,url,width){
+  const page=await browser.newPage({viewport:{width,height:844}});
+  page.setDefaultTimeout(5000);
+  const errors=[];
+  page.on('pageerror',e=>{errors.push(e.message);console.error(e)});
+  const click=s=>page.locator(s).first().click();
+  const nav=p=>click('nav [data-val='+p+']');
+  const fill=(k,v)=>page.fill('dialog [name='+k+']',v);
+  const choose=(k,v)=>page.selectOption('dialog [name='+k+']',v);
+  try{
+    await page.goto(url);
+    await click('[data-act=demo]');
+    await nav('Workflows');
+    await click('[data-act=flowTemplate][data-val=qualified]');
+    await choose('flowKind',{label:'Campaign enquiry pipeline'});
+    await click('[data-act=flowAdd]');
+    await choose('field','f0');
+    await fill('value','Retail');
+    await choose('yesnotify','owner');
+    await fill('yesmessage','Review campaign');
+    await choose('nopriority','Low');
+    assert(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await click('#saveFlow .primary');
+    await page.waitForSelector('.flowRule');
+    await nav('Leads');
+    await click('header [data-act=leadOpen]');
+    await choose('kind',{label:'Campaign enquiry'});
+    await choose('contactId',{index:1});
+    await fill('title','Workflow launch');
+    await fill('f0','Retail');
+    await click('#saveLead .primary');
+    await page.waitForSelector('dialog',{state:'hidden'});
+    await nav('Reminders');
+    await page.getByText('Review campaign',{exact:true}).waitFor();
+    await click('[data-act=flowDismiss]');
+    await page.waitForSelector('[data-act=flowDismiss]',{state:'hidden'});
+    await nav('Workflows');
+    await page.waitForSelector('[data-act=leadOpen]');
+    await click('[data-act=flowToggle]');
+    await page.getByText('Paused',{exact:true}).waitFor();
+    await click('[data-act=flowToggle]');
+    await page.getByText('Active',{exact:true}).first().waitFor();
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    if(process.env.DAYMARK_SCREENSHOTS)await page.screenshot({path:'/tmp/workflows-'+width+'.png'});
+    page.once('dialog',d=>d.accept());
+    await click('[data-act=flowDelete]');
+    await page.waitForSelector('.flowRule',{state:'hidden'});
+    assert.deepEqual(errors,[]);
+    console.log('Lead workflows passed at '+width+'px');
+  }catch(err){
+    console.error((await page.locator('body').innerText()).slice(-800));
+    throw err;
+  }finally{await page.close()}
+};

@@ -84,6 +84,19 @@ class Pilot(unittest.TestCase):
         raise RuntimeError("No server")
 
     def setUp(self):
+        # Independent tests share loopback and otherwise exhaust the per-IP
+        # login budget. Keep the real limits intact within each test.
+        import hashlib
+        bucket=hashlib.sha256(b"ip:127.0.0.1").hexdigest()
+        if self.pg:
+            import postgres
+            with postgres.connect(self.pg) as conn:
+                conn.execute("DELETE FROM auth_limit WHERE bucket=%s",(bucket,))
+        else:
+            import sqlite3
+            with sqlite3.connect(self.database) as db:
+                db.execute("DELETE FROM auth_limit WHERE bucket=?",(bucket,))
+            db.close()
         self.clients={}
         self.ids={}
 
@@ -379,6 +392,93 @@ class Pilot(unittest.TestCase):
         after=self.call("builder","state")["modules"]
         self.assertTrue(any(n["name"]=="Appointments" and not n["enabled"] for n in after))
         self.assertEqual(len(next(n for n in after if n["key"]==key)["items"]),2)
+
+    def test_lead_workflows(self):
+        self.start("flow-other")
+        self.call("flow","start",dict(email="flow@example.test",name="Flow",org="Homes",
+                                      password="only-a-test",template="Real estate"))
+        s=self.call("flow","state")
+        code=self.call("flow","invite",dict(role="Member"))["code"]
+        self.call("flow-agent","join",dict(code=code,email="flow-agent@example.test",name="Agent",password="only-a-test"))
+        agent=self.call("flow-agent","state")["me"]
+        key=s["leadTypes"][0]["key"]
+        rule=dict(kind=key,revision=0,leadRevision=s["leadRevision"],name="Route buyer",trigger="created",
+                  match="all",conditions=[dict(field="f2",op="gte",value="5000"),dict(field="source",op="eq",value="Website")],
+                  yes=dict(priority="High",assign=str(agent),notify="assignee",message="Call buyer",next="Call now",days=0),
+                  no=dict(priority="Low"),enabled=True)
+        self.call("flow-agent","saveFlow",rule,403)
+        self.call("flow-other","saveFlow",rule,400)
+        self.call("flow","saveFlow",dict(rule,yes={"assign":"999999"}),400)
+        self.call("flow","saveFlow",rule)
+        self.call("flow","saveFlow",rule,409)
+        self.call("flow","automation",dict(lead=2,rules=[],revision=0))
+        form=dict(kind=key,revision=s["leadRevision"],email="flowlead@example.test",name="Test",title="Buyer",
+                  source="Website",stage="New",values=dict(f2="5000.00"))
+        lid=self.call("flow","saveLead",form)["id"]
+        r=self.call("flow","state")["leads"][0]
+        self.assertEqual((r["priority"],r["owner"],r["next"]),("High",agent,"Call now"))
+        member=self.call("flow-agent","state")
+        self.assertNotIn("flows",member["automation"])
+        alert,=member["inbox"]["alerts"]
+        self.assertEqual(alert["lead"],lid)
+        self.call("flow","dismissAlert",alert)
+        self.assertEqual(self.call("flow-agent","reminders")["alerts"],[alert])
+        self.call("flow-agent","dismissAlert",alert)
+        self.assertFalse(self.call("flow-agent","reminders")["alerts"])
+        self.call("flow","saveLead",dict(form,email="flowlow@example.test",values={"f2":"500"}))
+        state=self.call("flow","state")
+        self.assertEqual(state["leads"][0]["priority"],"Low")
+        self.assertEqual([x["status"] for x in state["automation"]["runs"]],["Else","Then"])
+        rid=state["automation"]["flows"][0]["key"]
+        self.call("flow-other","deleteFlow",dict(key=rid,revision=0),404)
+        self.call("flow","toggleFlow",dict(key=rid,revision=1))
+        self.call("flow","saveLead",dict(form,email="paused@example.test"))
+        self.assertEqual(self.call("flow","state")["leads"][0]["priority"],"Normal")
+        self.call("flow","toggleFlow",dict(key=rid,revision=2))
+        self.call("flow","changeAccess",dict(member=agent,previous="Member",previousGrants=[],role="Viewer"))
+        self.call("flow","saveLead",dict(form,email="failed@example.test"))
+        state=self.call("flow","state")
+        self.assertEqual(state["automation"]["runs"][0]["status"],"Failed")
+        self.assertEqual(state["leads"][0]["priority"],"Normal")
+        self.call("flow","deleteFlow",dict(key=rid,revision=3))
+        self.assertFalse(self.call("flow","state")["automation"]["flows"])
+
+    def test_idle_lead_workflow(self):
+        import lead_flows
+        import sqlite3
+        self.start("idle")
+        state=self.call("idle","state")
+        org=state["cfg"]["id"]
+        t=state["leadTypes"][0]
+        self.call("idle","saveFlow",dict(kind=t["key"],revision=0,leadRevision=state["leadRevision"],
+            name="Check idle",trigger="idle",minutes=5,match="all",conditions=[],
+            yes=dict(notify="owner",message="Check status"),enabled=True))
+        form=dict(kind=t["key"],revision=state["leadRevision"],stage="New",source="Website",
+                  title="Inactivity",email="idle@example.test",name="Test")
+        lid=self.call("idle","saveLead",form)["id"]
+        activity=self.call("idle","state")["leads"][0]["activityAt"]
+        def tick(seconds):
+            if self.pg:
+                import postgres
+                with postgres.connect(self.pg) as conn:
+                    db=postgres.Database(conn)
+                    db.scope(org,state["me"])
+                    lead_flows.tick(db,state["cfg"],activity+seconds)
+            else:
+                db=sqlite3.connect(self.database)
+                db.row_factory=sqlite3.Row
+                with db:
+                    lead_flows.tick(db,state["cfg"],activity+seconds)
+                db.close()
+            return self.call("idle","state")["inbox"]["alerts"]
+        self.assertEqual(len(tick(299)),0)
+        self.assertEqual(len(tick(301)),1)
+        self.assertEqual(len(tick(600)),1)
+        self.call("idle","saveLead",dict(form,id=lid,version=1),409)
+        self.call("idle","leadNote",dict(form,id=lid,version=2,medium="Call",note="Reached"))
+        self.assertEqual(len(tick(700)),2)
+        self.call("idle","saveLead",dict(form,id=lid,version=4,stage="Lost"))
+        self.assertEqual(len(tick(900)),2)
 
     def test_lead_engine(self):
         account=dict(email="homes-lead@example.test",name="Sam",org="Homes",password="only-a-test",template="Real estate")
@@ -818,6 +918,85 @@ class Pilot(unittest.TestCase):
         self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(),[])
         self.assertEqual(db.execute("SELECT seq FROM sqlite_sequence WHERE name='deal'").fetchone()[0],100)
 
+    def test_shared_inbox(self):
+        self.start("shared")
+        self.start("separate-inbox")
+        s=self.call("shared","state")
+        code=self.call("shared","invite",dict(role="Member"))["code"]
+        self.call("helper","join",dict(name="Helper",email="helper@example.test",password="only-a-test",code=code))
+        helper=self.call("helper","state")["me"]
+        form=dict(contact=0,address="+15550001111",channel="WhatsApp")
+        tid=self.call("shared","chatStart",form)["thread"]
+        self.assertEqual(self.call("shared","chatStart",form)["thread"],tid)
+        key=dict(thread=tid,version=1)
+        self.call("separate-inbox","chatLog",key,404)
+        self.assertEqual(self.call("separate-inbox","chatList",key)["messages"],[])
+        self.call("helper","chatTemplate",{},403)
+        self.call("helper","chatSend",key,403)
+        self.call("shared","chatSend",dict(key,confirm=True,channel="WhatsApp",recipient=form["address"],body="Test"),409)
+        self.call("shared","chatLog",dict(key,body="Call back",kind="Internal note",mention=helper))
+        self.call("shared","chatLog",dict(key,body="Stale",kind="Call"),409)
+        self.call("shared","chatSeen",key)
+        self.assertEqual(self.call("helper","chatList")["items"][0]["mentions"],1)
+        self.assertEqual(self.call("helper","reminders")["chats"][0]["thread"],tid)
+        self.call("helper","chatSeen",key)
+        self.assertEqual(self.call("helper","chatList")["items"][0]["mentions"],0)
+        self.call("shared","chatUpdate",dict(key,version=2,contact=0,assigned=self.ids["separate-inbox"],status="Waiting"),400)
+        self.call("shared","chatUpdate",dict(key,version=2,contact=0,assigned=helper,status="Waiting"))
+        self.call("shared","chatPlan",dict(key,version=3,steps=[dict(days=1,body="Hi")]))
+        self.call("helper","chatLog",dict(key,version=4,kind="Incoming",body="Please call"))
+        item=self.call("shared","chatList")["items"][0]
+        self.assertEqual((item["status"],item["plan"]),("Open",[]))
+        lead=s["leadTypes"][0]
+        self.call("shared","saveFlow",dict(kind=lead["key"],revision=0,leadRevision=s["leadRevision"],
+            name="Prioritize new leads",trigger="created",match="all",conditions=[],yes=dict(priority="High"),enabled=True))
+        self.call("helper","saveLead",dict(kind=lead["key"],revision=s["leadRevision"],title="Inbox lead",
+            stage="New",source="WhatsApp",name="Test",email="chat@example.test",chatThread=tid,chatVersion=item["version"]))
+        record=self.call("shared","state")["leads"][0]
+        self.assertEqual(record["priority"],"High")
+        self.assertEqual(self.call("shared","chatList")["items"][0]["contact"],record["contactId"])
+
+    def test_message_adapters(self):
+        import channels, hmac, base64, hashlib
+        from unittest.mock import patch
+        from fastapi import HTTPException
+        from urllib.parse import urlencode
+        c=dict(app_secret="fixture",verify="test",version="v22.0",whatsapp_id="123",whatsapp_token="test",
+               facebook_id="25",facebook_token="test",instagram_id="45",instagram_token="test",
+               sid="AC"+"0"*32,auth="fixture",sms_from="+15550000001")
+        for event,channel in [("page","Facebook"),("instagram","Instagram")]:
+            identity=c[channel.lower()+"_id"]
+            item=dict(message=dict(mid="mid1",text="Hello"),sender=dict(id="10"),recipient=dict(id=identity))
+            raw=json.dumps(dict(object=event,entry=[dict(id=identity,messaging=[item])])).encode()
+            sig="sha256="+hmac.new(b"fixture",raw,hashlib.sha256).hexdigest()
+            self.assertEqual(channels.meta_events(c,raw,sig),[(channel,"10","mid1","Hello")])
+            self.assertEqual(channels.meta_events(dict(c,**{channel.lower()+"_id":"888"}),raw,sig),[])
+            with self.assertRaises(HTTPException):
+                channels.meta_events(c,raw,"wrong")
+        value=dict(metadata={"phone_number_id":"123"},messages=[{"from":"15551112222","id":"mid","text":{"body":"Hi"}}])
+        raw=json.dumps(dict(object="whatsapp_business_account",entry=[dict(changes=[dict(value=value)])])).encode()
+        sig="sha256="+hmac.new(b"fixture",raw,hashlib.sha256).hexdigest()
+        self.assertEqual(channels.meta_events(c,raw,sig),[("WhatsApp","+15551112222","mid","Hi")])
+        url="https://example.test/hooks/1/sms"
+        params=dict(From="+15555551111",To=c["sms_from"],AccountSid=c["sid"],MessageSid="key",Body="Hello")
+        signed=url+"".join(k+params[k] for k in sorted(params))
+        sig=base64.b64encode(hmac.new(b"fixture",signed.encode(),hashlib.sha1).digest()).decode()
+        self.assertEqual(channels.sms_events(c,urlencode(params).encode(),url,sig)[0][3],"Hello")
+        with self.assertRaises(HTTPException):
+            channels.sms_events(c,urlencode(params).encode(),url+"x",sig)
+        with patch("channels.http.client.HTTPSConnection") as connect:
+            response=connect.return_value.getresponse.return_value
+            for channel in ("SMS","Facebook","Instagram","WhatsApp"):
+                response.status=200
+                self.assertEqual(channels.send(c,channel,"12345","Hi"),"Accepted")
+                response.status=403
+                self.assertEqual(channels.send(c,channel,"12345","Hi"),"Failed")
+        with patch("channels.imaplib.IMAP4_SSL") as connect:
+            box=connect.return_value.__enter__.return_value
+            box.select.return_value=("OK",[b"1"])
+            box.fetch.return_value=("OK",[(b"1",b"From: hello@example.test\r\nSubject: Demo\r\n\r\nHi")])
+            self.assertEqual(channels.fetch_mail(dict(provider="Gmail",mailbox="test@example.test",oauth="test"))[0][3],"Demo\nHi")
+
     def test_outbox(self):
         self.start("mailer")
         self.call("mailer","save",dict(name="Kim",email="kim@example.test"))
@@ -844,6 +1023,14 @@ class Pilot(unittest.TestCase):
             self.assertEqual(self.call("mailer","sendMail",current)["status"],expected)
             self.call("mailer","sendMail",current,409)
         self.smtp.mode="ok"
+        tid=self.call("mailer","chatStart",dict(channel="Email",address=contact["email"],contact=cid))["thread"]
+        self.assertEqual(self.call("mailer","chatList")["messages"],[])
+        shared=dict(thread=tid,channel="Email",recipient=contact["email"],body="Team reply",subject="Shared",
+                    confirm=True,sender="sales@example.test",version=1)
+        self.call("mailer","chatSend",dict(shared,confirm=False),400)
+        self.assertEqual(self.call("mailer","chatSend",shared)["status"],"Accepted")
+        self.call("mailer","chatSend",shared,409)
+        self.assertEqual(self.call("mailer","chatList")["items"][0]["status"],"Waiting")
 
     def test_draft_controls(self):
         self.start("offline")

@@ -4,6 +4,22 @@
 
 [Progress tracker](FEATURE_STATUS.md) · [Development plan](DEVELOPMENT_PLAN.md) · [Architecture](ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [Pilot guide](PILOT_GUIDE.md)
 
+## Phase 4 · Shared inbox
+
+Open **Inbox** to manage team conversations, log calls, link enquiries to leads, mention teammates and schedule follow-ups. Owners can configure shared reply templates and review channel setup. Use dedicated team accounts only. Everyone in the workspace can read imported messages. See the [inbox and channel guide](INBOX.md) for setup, limitations and testing. Existing PostgreSQL deployments must apply `inbox.sql` before upgrading.
+
+## Phase 3 · Dynamic workflow automation
+
+Owners can open **Workflows → New workflow** or start from a template for any lead pipeline. No rules are activated automatically. For example, select **Buyer** in a real estate workspace, choose **Lead created**, add **Budget → At least → 10000**, and choose High priority, a same-day follow-up and an alert to the assignee. Add an optional Else action for smaller or missing budgets. Save and create a test buyer, then review **Run history**, **Lead activity** and the recipient's **Reminders**.
+
+- Each workspace supports 50 workflows. Choose creation, entry into another open stage, first meeting the qualification threshold (including on creation), an interaction logged on the lead, or inactivity. Lost and converted leads are excluded. Requalifying after dropping below the threshold triggers qualification again.
+- Match all or any of up to eight conditions on stage, source, priority, estimated value, score or type-specific fields. Empty and hidden fields fail a comparison. With no conditions, the Then branch always runs.
+- Each branch can assign a team member, use round robin, clear assignment, change priority, replace the current follow-up and send an in-app alert. Assignment runs before alert delivery. If the recipient is unavailable the branch fails without partial changes. Automatic actions do not trigger other events. Workflows evaluate in creation order and can override earlier changes, including a manual assignment or follow-up.
+- Inactivity is measured from the latest lead save, logged interaction or rule activation, whichever is later. The server checks roughly every minute, including after a restart. Existing open leads are eligible. Each timer runs once per idle period, including skipped and failed runs. Editing or resuming a workflow restarts its timer. A timer update may require refreshing a lead that was open for editing.
+- Review the last 100 evaluations per workspace and up to 100 pending alerts per recipient. Pause or delete a rule to stop future runs. Previous changes remain. Alerts appear in Daymark only. Deal-stage tasks remain under **Reminders**.
+
+Workflow settings, execution history and alerts use the existing tenant-scoped automation table on both databases. No new schema migration is required for installations with lead support.
+
 ## Lead management and multiple pipelines
 
 Open **Pipeline** to switch between **Deals** and the pipeline for each lead type. Workspace owners can choose **+ New lead pipeline…** in the selector to create a lead type and define its stages, fields and conversion rules. Use the plus button in an open stage to add a record there. Drag a card or use its stage menu to move it. Choosing **Converted** opens the conversion form for a qualified lead.

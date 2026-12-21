@@ -11,7 +11,7 @@ from psycopg.rows import dict_row
 
 TABLES = ("org", "member", "company", "contact", "deal", "customer_event", "log",
           "workspace_settings", "automation", "reminder_mute", "outgoing", "sales_document",
-          "invoice", "admin_event", "module_config", "module_item", "lead_config", "lead")
+          "invoice", "admin_event", "module_config", "module_item", "lead_config", "lead", "conversation", "chat_message", "chat_template")
 
 
 def connect(dsn):
@@ -49,7 +49,7 @@ def import_sqlite(db, source):
             raise ValueError("SQLite integrity check failed")
         tables = {r[0] for r in old.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         for name in TABLES:
-            if name in ("admin_event", "module_config", "module_item", "lead_config", "lead") and name not in tables:
+            if name in ("admin_event", "module_config", "module_item", "lead_config", "lead", "conversation", "chat_message", "chat_template") and name not in tables:
                 continue
             rows = old.execute("SELECT * FROM "+name)
             columns = [c[0] for c in rows.description]
@@ -79,6 +79,7 @@ if __name__ == "__main__":
         db.execute(Path(__file__).with_suffix(".sql").read_text())
         db.execute(Path(__file__).with_name("modules.sql").read_text())
         db.execute(Path(__file__).with_name("leads.sql").read_text())
+        db.execute(Path(__file__).with_name("inbox.sql").read_text())
         if args.from_sqlite:
             import_sqlite(db, args.from_sqlite)
     print("Installed Daymark. Designate an owner separately for installation administration.")
