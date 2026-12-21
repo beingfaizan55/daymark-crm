@@ -51,7 +51,7 @@ def change_access(db,user,body,log):
 
 def settings(db,org):
     row=db.execute("SELECT settings FROM automation WHERE org=?",(org,)).fetchone()
-    return json.loads(row[0]) if row else dict(revision=0,lead=1,rules=[])
+    return json.loads(row["settings"]) if row else dict(revision=0,lead=1,rules=[])
 
 
 def save_settings(db,user,body,stages,text,log):
@@ -72,7 +72,7 @@ def save_settings(db,user,body,stages,text,log):
         require(type(days) is int and 0<=days<=365,"Choose 0–365 days after entering the stage.")
         result[stage]=dict(stage=stage,step=step,days=days)
     config=dict(revision=old["revision"]+1,lead=lead,rules=list(result.values()))
-    db.execute("INSERT OR REPLACE INTO automation VALUES(?,?)",(user["org"],json.dumps(config)))
+    db.execute("INSERT INTO automation VALUES(?,?) ON CONFLICT(org) DO UPDATE SET settings=excluded.settings",(user["org"],json.dumps(config)))
     log(db,user,"Updated follow-up automation")
     return {}
 
@@ -111,7 +111,7 @@ def inbox(db,user,records,config,body=None):
     db.execute("DELETE FROM reminder_mute WHERE member=? AND until_day<=?",(uid,str(today)))
     if body and body.get("reset"):
         db.execute("DELETE FROM reminder_mute WHERE member=?",(uid,))
-    muted={r[0] for r in db.execute("SELECT item FROM reminder_mute WHERE member=?",(uid,))}
+    muted={r["item"] for r in db.execute("SELECT item FROM reminder_mute WHERE member=?",(uid,))}
     items=[]
     for r in records.values():
         if r["stage"] in ("Won","Lost") or not (r["owner"]==uid or (not r["owner"] and user["role"]=="Owner")):
@@ -129,7 +129,7 @@ def inbox(db,user,records,config,body=None):
         item=next((x for x in items if x["key"]==body.get("item")),None)
         require(item,"Reminder changed. Refresh your inbox.",409)
         until=today+timedelta(days=1)
-        db.execute("INSERT OR REPLACE INTO reminder_mute VALUES(?,?,?)",(uid,item["key"],str(until)))
+        db.execute("INSERT INTO reminder_mute VALUES(?,?,?) ON CONFLICT(member,item) DO UPDATE SET until_day=excluded.until_day",(uid,item["key"],str(until)))
         items.remove(item)
         muted.add(item["key"])
     return dict(items=sorted(items,key=lambda x:x["due"]),muted=len(muted),today=str(today))

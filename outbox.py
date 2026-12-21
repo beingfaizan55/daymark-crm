@@ -130,7 +130,7 @@ def handle(db, user, action, b, text):
                        (subject,body,contact["email"],key,org))
         else:
             key=db.execute("""INSERT INTO outgoing(org,member,contact,recipient,subject,body)
-                            VALUES(?,?,?,?,?,?)""",(*scoped,contact["email"],subject,body)).lastrowid
+                            VALUES(?,?,?,?,?,?) RETURNING id""",(*scoped,contact["email"],subject,body)).fetchone()["id"]
         return {"id":key}
     require(row["recipient"]==contact["email"],"Recipient changed. Edit and save the draft again.",409)
     if action=="downloadDraft":
@@ -144,7 +144,10 @@ def handle(db, user, action, b, text):
                (key,org))
     db.commit()
     status=submit(config,msg)
-    db.execute("BEGIN IMMEDIATE")
+    if hasattr(db,"scope"):
+        db.scope(org,uid)
+    else:
+        db.execute("BEGIN IMMEDIATE")
     db.execute("UPDATE outgoing SET status=?,updated=CURRENT_TIMESTAMP WHERE id=? AND org=?",
                (status,key,org))
     if status=="Accepted":

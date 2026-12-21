@@ -1,5 +1,7 @@
-"""Daymark. Local-only, single-process CRM pilot. Use synthetic records."""
+"""Daymark CRM. SQLite pilot or PostgreSQL deployment."""
 import customers
+import modules
+import leads
 import outbox
 import sales_docs
 import billing
@@ -26,8 +28,18 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.getenv("DAYMARK_DB", ROOT / "pilot.sqlite3"))
 
+PG = os.getenv("DAYMARK_POSTGRES")
+PUBLIC_HOST = os.getenv("DAYMARK_HTTPS_HOST")
+if PUBLIC_HOST and (not PG or not re.fullmatch(r"[a-z0-9.-]+", PUBLIC_HOST)):
+    raise RuntimeError("An HTTPS deployment needs PostgreSQL and a single DNS hostname.")
+if PG:
+    import postgres
+
 @asynccontextmanager
 async def lifespan(app):
+    if PG:
+        yield
+        return
     worker=asyncio.create_task(operations.scheduled(DB))
     try:
         yield
@@ -37,11 +49,34 @@ async def lifespan(app):
             await worker
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=[PUBLIC_HOST] if PUBLIC_HOST else ["localhost", "127.0.0.1", "testserver"])
 templates = {
     "Marketing agency": ["Service", "Discovery", "Proposal"],
     "Software studio": ["Project type", "Scoping", "Estimate"],
     "Consulting": ["Engagement", "Consultation", "Proposal"],
+    "Agriculture": ["Product", "Needs assessment", "Quotation"],
+    "Automotive": ["Vehicle", "Test drive", "Negotiation"],
+    "Construction": ["Project", "Site visit", "Estimate"],
+    "Education": ["Program", "Application", "Admission offer"],
+    "Energy & utilities": ["Solution", "Assessment", "Proposal"],
+    "Events": ["Event type", "Planning", "Quotation"],
+    "Financial services": ["Product", "Consultation", "Application"],
+    "Fitness & wellness": ["Membership", "Trial", "Plan offered"],
+    "Food & beverage": ["Order type", "Enquiry", "Quotation"],
+    "Healthcare": ["Service", "Enquiry", "Booking requested"],
+    "Hospitality": ["Booking type", "Availability check", "Reservation offer"],
+    "Insurance": ["Policy type", "Assessment", "Quotation"],
+    "Legal services": ["Practice area", "Consultation", "Engagement letter"],
+    "Logistics": ["Shipment type", "Route review", "Freight quote"],
+    "Manufacturing": ["Product", "Specifications", "Quotation"],
+    "Nonprofit": ["Campaign", "Outreach", "Pledge"],
+    "Professional services": ["Service", "Consultation", "Proposal"],
+    "Real estate": ["Property type", "Viewing", "Offer"],
+    "Recruitment": ["Position", "Screening", "Interview", "Offer"],
+    "Retail & e-commerce": ["Product", "Enquiry", "Checkout"],
+    "Technology & SaaS": ["Plan", "Discovery", "Demo", "Trial"],
+    "Travel & tourism": ["Destination", "Itinerary", "Quotation"],
+    "Wholesale": ["Product line", "Sample review", "Quotation"],
     "Custom business": ["Category", "Qualified", "Offer"]
 }
 keys = ["name","company","email","stage","amount","next","due","detail","notes","closedOn","title"]
@@ -52,6 +87,15 @@ currencies = ["USD","GBP","EUR","CAD","AUD","PKR","AED","INR"]
 
 @contextmanager
 def connection():
+    if PG:
+        try:
+            with postgres.connect(PG) as conn:
+                yield postgres.Database(conn)
+        except postgres.psycopg.errors.UniqueViolation:
+            raise HTTPException(409, "That entry already exists. Refresh and try again.") from None
+        except (postgres.psycopg.errors.DeadlockDetected, postgres.psycopg.errors.LockNotAvailable):
+            raise HTTPException(409, "Workspace busy. Please try again.") from None
+        return
     db = sqlite3.connect(DB, timeout=10)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
@@ -62,24 +106,31 @@ def connection():
     finally:
         db.close()
 
-with connection() as db:
-    db.executescript("""
-    CREATE TABLE IF NOT EXISTS org(id INTEGER PRIMARY KEY, name TEXT, template TEXT, currency TEXT, field TEXT);
-    CREATE TABLE IF NOT EXISTS workspace_settings(org INTEGER PRIMARY KEY, data TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS member(id INTEGER PRIMARY KEY, org INTEGER, name TEXT, email TEXT UNIQUE, pw TEXT, role TEXT);
-    CREATE TABLE IF NOT EXISTS session(key TEXT PRIMARY KEY, member INTEGER, expires INTEGER);
-    CREATE TABLE IF NOT EXISTS recovery(member INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL);
-    CREATE TABLE IF NOT EXISTS invitation(key TEXT PRIMARY KEY, org INTEGER, expires INTEGER);
-    CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY, org INTEGER, actor TEXT, action TEXT, at TEXT DEFAULT CURRENT_TIMESTAMP);
-    """)
+if PG:
+    postgres.verify_runtime(PG)
+else:
+    with connection() as db:
+        db.executescript("""
+        CREATE TABLE IF NOT EXISTS org(id INTEGER PRIMARY KEY, name TEXT, template TEXT, currency TEXT, field TEXT);
+        CREATE TABLE IF NOT EXISTS workspace_settings(org INTEGER PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS member(id INTEGER PRIMARY KEY, org INTEGER, name TEXT, email TEXT UNIQUE, pw TEXT, role TEXT);
+        CREATE TABLE IF NOT EXISTS session(key TEXT PRIMARY KEY, member INTEGER, expires INTEGER);
+        CREATE TABLE IF NOT EXISTS recovery(member INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL);
+        CREATE TABLE IF NOT EXISTS invitation(key TEXT PRIMARY KEY, org INTEGER, expires INTEGER);
+        CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY, org INTEGER, actor TEXT, action TEXT, at TEXT DEFAULT CURRENT_TIMESTAMP);
+        """)
 
-with connection() as db:
-    customers.migrate(db)
-    outbox.setup(db)
-    sales_docs.setup(db)
-    billing.setup(db)
-    operations.setup(db)
-    workflows.setup(db)
+    with connection() as db:
+        if "industry" not in {r["name"] for r in db.execute("PRAGMA table_info(org)")}:
+            db.execute("ALTER TABLE org ADD COLUMN industry TEXT")
+        customers.migrate(db)
+        outbox.setup(db)
+        sales_docs.setup(db)
+        billing.setup(db)
+        operations.setup(db)
+        workflows.setup(db)
+        modules.setup(db)
+        leads.setup(db)
 
 def check(ok, reason, code=400):
     if not ok:
@@ -102,6 +153,35 @@ def address(s):
 
 def log(db,u,action):
     db.execute("INSERT INTO log(org,actor,action) VALUES (?,?,?)",(u["org"],u["name"],action))
+
+def limit_auth(request, action, body, session_key=None):
+    # Reserve attempts in a separate transaction so failed authentication cannot undo them.
+    now = int(time.time())
+    address_key = str(body.get("email", ""))[:254].strip().lower()
+    peer = request.client.host if request.client else "local"
+    # Signed-in password checks must not consume the sign-in budget of a shared office.
+    buckets = [(("confirm-ip:" if session_key else "ip:") + peer, 100)]
+    if session_key:
+        buckets.append(("reauth:" + session_key, 12))
+    elif address_key:
+        buckets.append((action + ":" + address_key, 8))
+    with connection() as db:
+        db.execute("DELETE FROM auth_limit WHERE expires<=?", (now,))
+        for key, maximum in buckets:
+            row = db.execute("""INSERT INTO auth_limit(bucket,expires,hits) VALUES(?,?,1)
+                ON CONFLICT(bucket) DO UPDATE SET hits=auth_limit.hits+1 RETURNING hits""",
+                (digest(key), now+60)).fetchone()
+            if row["hits"] > maximum:
+                raise HTTPException(429, "Too many attempts. Try again in one minute.",
+                                    headers={"Retry-After":"60"})
+
+
+def workspace(db, org):
+    # Match SQLite's serialized writes per organization, without blocking other PG tenants.
+    row = db.execute("SELECT * FROM org WHERE id=?"+(" FOR UPDATE" if PG else ""), (org,)).fetchone()
+    check(row and not row["suspended"], "Workspace suspended. Contact the administrator.", 403)
+    return dict(row)
+
 
 def validate_password(pw):
     check(isinstance(pw,str) and 10<=len(pw)<=128,"Use a password of 10–128 characters.")
@@ -136,6 +216,9 @@ def recover_account(db, body):
     user = db.execute("""SELECT m.* FROM member m JOIN recovery r ON m.id=r.member
                          WHERE m.email=? AND r.key=?""", (email,digest(code))).fetchone()
     check(user, "The email or recovery code is incorrect or the code is no longer valid.")
+    workspace(db, user["org"])
+    check(db.execute("SELECT 1 FROM recovery WHERE member=? AND key=?", (user["id"], digest(code))).fetchone(),
+          "The recovery code is no longer valid.")
     return replace_password(db,user,body.get("password"))
 
 
@@ -150,7 +233,7 @@ def account_action(db, user, action, body, token):
         db.execute("DELETE FROM recovery WHERE member=?", (user["id"],))
         return {}
     code = secrets.token_urlsafe(24)
-    db.execute("INSERT OR REPLACE INTO recovery(member,key) VALUES(?,?)", (user["id"],digest(code)))
+    db.execute("INSERT INTO recovery(member,key) VALUES(?,?) ON CONFLICT(member) DO UPDATE SET key=excluded.key", (user["id"],digest(code)))
     return {"code":code}
 
 
@@ -164,7 +247,12 @@ def login(db,b,action):
     validate_password(pw)
     user = db.execute("SELECT * FROM member WHERE email=?", (email,)).fetchone()
     if action=="login":
+        if not user:
+            hashed(pw, "0"*32)
         check(password_matches(user,pw),"Incorrect email or password.",401)
+        workspace(db, user["org"])
+        check(db.execute("SELECT 1 FROM member WHERE id=? AND pw=? AND role=?",
+                         (user["id"], user["pw"], user["role"])).fetchone(), "Sign in again.", 401)
         check(user["role"]!="Suspended","Access suspended. Contact your workspace owner.",403)
         uid = user["id"]
     else:
@@ -176,23 +264,27 @@ def login(db,b,action):
             invite=db.execute("SELECT org,role FROM invitation WHERE key=? AND expires>?",(code,time.time())).fetchone()
             check(invite,"Invalid or expired invite.")
             org=invite["org"]
-            db.execute("DELETE FROM invitation WHERE key=?",(code,))
+            workspace(db, org)
+            check(db.execute("DELETE FROM invitation WHERE key=? AND expires>?",(code,time.time())).rowcount,
+                  "Invalid or expired invite.")
         else:
             label=string(b.get("org",""))
             kind=string(b.get("template",""))
             currency=string(b.get("currency","USD"))
-            check(label and kind in templates and currency in currencies,"Check workspace settings.")
-            field=string(b.get("field",""),40) or templates[kind][0]
-            org=db.execute("INSERT INTO org(name,template,currency,field) VALUES(?,?,?,?)",
-                            (label,kind,currency,field)).lastrowid
-        uid=db.execute("INSERT INTO member(org,name,email,pw,role) VALUES(?,?,?,?,?)",
-                       (org,name,email,password_record(pw),invite["role"] if action=="join" else "Owner")).lastrowid
+            check(label and (not kind or kind in templates) and currency in currencies,"Check workspace settings.")
+            field=setting_label(b.get("field") or templates[kind][0]) if kind else ""
+            org=db.execute("INSERT INTO org(name,template,currency,field,industry) VALUES(?,?,?,?,?) RETURNING id",
+                            (label,kind,currency,field,kind or None)).fetchone()["id"]
+        uid=db.execute("INSERT INTO member(org,name,email,pw,role) VALUES(?,?,?,?,?) RETURNING id",
+                       (org,name,email,password_record(pw),invite["role"] if action=="join" else "Owner")).fetchone()["id"]
         if demo:
+            if PG:
+                db.scope(org,uid)
             seed(db,org,uid)
     token=secrets.token_urlsafe(32)
     db.execute("INSERT INTO session VALUES(?,?,?)",(digest(token),uid,int(time.time())+43200))
     result=JSONResponse({"ok":True})
-    result.set_cookie("daymark",token,httponly=True,samesite="strict",max_age=43200)
+    result.set_cookie("daymark",token,httponly=True,secure=bool(PUBLIC_HOST),samesite="strict",max_age=43200)
     return result
 
 def seed(db,org,uid):
@@ -286,12 +378,33 @@ def setting_label(value):
     return label
 
 
+def choose_industry(db, user, cfg, body):
+    check(user["role"] == "Owner", "Only the workspace owner can choose an industry.", 403)
+    check(not cfg["industry"], "Industry already selected. Reload to continue.", 409)
+    kind = string(body.get("template", ""))
+    check(kind in templates, "Choose an industry.")
+    industry = setting_label(body.get("industry", "")) if kind == "Custom business" else kind
+    # Upgraded workspaces already have a pipeline, potentially with live automations.
+    if not cfg["template"]:
+        db.execute("UPDATE org SET template=?, field=? WHERE id=?",
+                   (kind, templates[kind][0], user["org"]))
+    db.execute("UPDATE org SET industry=? WHERE id=?", (industry, user["org"]))
+    modules.store(db,user["org"],dict(revision=1,modules=modules.defaults(kind, body.get("selectedModules"))))
+    log(db, user, "Selected industry · " + industry)
+    return {}
+
+
 def save_settings(db, user, cfg, body, records):
     check(body.get("revision") == cfg["revision"], "Settings changed. Reload and try again.", 409)
     name = string(body.get("name", ""))
     currency = body.get("currency")
     check(name and currency in currencies, "Enter a business name and supported currency.")
-    check(not records or currency == cfg["currency"], "Currency is locked while deals exist.")
+    if currency != cfg["currency"]:
+        check(not db.execute("SELECT 1 FROM lead WHERE org=? LIMIT 1",(user["org"],)).fetchone(),
+              "Currency is locked while leads exist.")
+        check(not records and not db.execute("SELECT 1 FROM module_item WHERE org=? LIMIT 1",
+              (user["org"],)).fetchone(),"Currency is locked while deals or module records exist.")
+    industry = setting_label(body.get("industry", cfg["industry"] or cfg["template"]))
     detail = setting_label(body.get("field"))
     stages, fields = body.get("middle"), body.get("fields")
     check(isinstance(stages, list) and len(stages) <= 8, "Use up to eight intermediate stages.")
@@ -344,10 +457,12 @@ def save_settings(db, user, cfg, body, records):
             customers.event(db,user["org"],record["contactId"],user["name"],
                             f'Stage renamed · {stage} → {rename[stage]}')
 
+    if industry != cfg["industry"]:
+        modules.change_industry(db,cfg,industry)
     workflows.rename_rules(db,user["org"],rename)
     config = dict(revision=cfg["revision"]+1, middle=middle, fields=custom)
-    db.execute("UPDATE org SET name=?,currency=?,field=? WHERE id=?", (name,currency,detail,user["org"]))
-    db.execute("INSERT OR REPLACE INTO workspace_settings(org,data) VALUES(?,?)",
+    db.execute("UPDATE org SET name=?,currency=?,field=?,industry=? WHERE id=?", (name,currency,detail,industry,user["org"]))
+    db.execute("INSERT INTO workspace_settings(org,data) VALUES(?,?) ON CONFLICT(org) DO UPDATE SET data=excluded.data",
                (user["org"],json.dumps(config)))
     log(db,user,"Updated business settings, pipeline and contact fields")
     return {}
@@ -435,7 +550,12 @@ def export_csv(records, fields):
 
 @app.middleware("http")
 async def headers(request,call_next):
+    if PUBLIC_HOST and request.url.scheme != "https":
+        return JSONResponse({"detail":"HTTPS required."}, status_code=400)
     response=await call_next(request)
+    response.headers["X-Content-Type-Options"]="nosniff"
+    if PUBLIC_HOST:
+        response.headers["Strict-Transport-Security"]="max-age=31536000"
     response.headers["Cache-Control"]="no-store"
     response.headers["X-Frame-Options"]="DENY"
     response.headers["Content-Security-Policy"]="default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'"
@@ -443,8 +563,15 @@ async def headers(request,call_next):
 
 @app.post("/api/{action}")
 def api(action:str, request:Request, b:dict):
-    check(request.headers.get("X-Daymark")=="1","Only local UI requests are accepted.",403)
+    check(request.headers.get("X-Daymark")=="1","Use the Daymark application.",403)
+    if PUBLIC_HOST:
+        check(request.headers.get("origin") == "https://"+PUBLIC_HOST, "Invalid origin.", 403)
+        check(action != "demo", "Demo workspaces are disabled.", 403)
+    if action in ("login","recover","join","start","demo"):
+        limit_auth(request,action,b)
     token=digest(request.cookies.get("daymark",""))
+    if action in ("changePassword","issueRecovery","revokeRecovery","workspaceAccess"):
+        limit_auth(request,action,b,token)
     with connection() as db:
         db.execute("DELETE FROM session WHERE expires<=?",(time.time(),))
         if action == "recover":
@@ -456,29 +583,46 @@ def api(action:str, request:Request, b:dict):
             reply=JSONResponse({})
             reply.delete_cookie("daymark")
             return reply
-        u=db.execute("SELECT m.* FROM member m JOIN session s ON s.member=m.id WHERE s.key=?",(token,)).fetchone()
+        session_sql="SELECT m.* FROM member m JOIN session s ON s.member=m.id WHERE s.key=? AND s.expires>?"
+        u=db.execute(session_sql,(token,time.time())).fetchone()
+        check(u, "Sign in again.",401)
+        org=u["org"]
+        cfg=workspace(db,org)
+        if PG:
+            u=db.execute(session_sql,(token,time.time())).fetchone()
+            check(u, "Sign in again.",401)
+            db.scope(org,u["id"])
         check(u and u["role"]!="Suspended","Sign in again.",401)
         if action!="state":
             check(request.headers.get("X-Member")==str(u["id"]),"Session changed. Reload this page.",409)
         if action in ("changePassword","issueRecovery","revokeRecovery","signoutOthers"):
             return account_action(db,u,action,b,token)
+        if action == "chooseIndustry":
+            return choose_industry(db, u, cfg, b)
+        if not cfg["industry"] and u["role"] == "Owner" and action == "state":
+            return dict(me=u["id"], cfg=cfg, onboarding=True, industries=templates, catalog=modules.catalog())
+        check(cfg["template"], "Choose an industry to finish workspace setup.", 409)
         check(u["role"]!="Viewer" or action in workflows.READ_ONLY,"Read-only workspace access.",403)
         operator=u["role"]=="Owner" and bool(db.execute("SELECT 1 FROM operator WHERE member=?",(u["id"],)).fetchone())
-        if action in ("adminOverview","backupNow"):
+        if action in ("adminOverview","backupNow","workspaceAccess"):
             check(operator,"Installation administrator access required.",403)
+            if action=="workspaceAccess":
+                check(password_matches(u,b.get("current")), "Current password is incorrect.",403)
+                operations.change_workspace(db,u,b,check,postgres=bool(PG))
             if action=="backupNow":
+                check(not PG, "Use PostgreSQL backup tools on the database host.",409)
                 db.commit()
                 try:
                     operations.backup(DB,manual=True)
                 except (OSError,sqlite3.Error,ValueError):
                     raise HTTPException(503,"Backup failed. Check disk space, database health and permissions.")
-            return operations.dashboard(db,DB)
+            return operations.dashboard(db,None if PG else DB)
+        if action in modules.ACTIONS:
+            return modules.handle(db,u,cfg,action,b,setting_label,string,custom_values,log)
         if action=="changeAccess":
             return workflows.change_access(db,u,b,log)
         if action in ("mailList","saveDraft","discardDraft","downloadDraft","sendMail"):
             return outbox.handle(db,u,action,b,string)
-        org=u["org"]
-        cfg=dict(db.execute("SELECT * FROM org WHERE id=?",(org,)).fetchone())
         cfg.update(configuration(db, cfg))
         fields = cfg["fields"]
         stages=["New",*cfg["middle"],"Won","Lost"]
@@ -491,6 +635,10 @@ def api(action:str, request:Request, b:dict):
         staff=[dict(id=x["id"],name=x["name"],role=x["role"],grants=workflows.permissions(x))
                for x in db.execute("SELECT id,name,role,grants FROM member WHERE org=?",(org,))]
         owners=[0]+[x["id"] for x in staff if x["role"] not in ("Suspended","Viewer")]
+        if action in leads.ACTIONS:
+            assignable={x["id"]:x["name"] for x in sorted(staff,key=lambda x:x["id"]) if x["id"] in owners}
+            return leads.handle(db,u,cfg,action,b,assignable,
+                                (setting_label,string,address,due_date,custom_values,log,set_tasks))
         companies={x["id"]:dict(x) for x in db.execute(
             "SELECT id,name,website,phone,notes,version FROM company WHERE org=? ORDER BY normalized",(org,))}
         if action in ("saveCompany","removeCompany"):
@@ -523,9 +671,10 @@ def api(action:str, request:Request, b:dict):
         if action=="state":
             logs=[dict(x) for x in db.execute("SELECT actor,action,at FROM log WHERE org=? ORDER BY id DESC LIMIT 40",(org,))]
             account = dict(operator=operator,email=u["email"],
-                sessions=db.execute("SELECT COUNT(*) FROM session WHERE member=?", (u["id"],)).fetchone()[0],
+                sessions=db.execute("SELECT COUNT(*) AS n FROM session WHERE member=?", (u["id"],)).fetchone()["n"],
                 hasRecovery=bool(db.execute("SELECT 1 FROM recovery WHERE member=?", (u["id"],)).fetchone()))
-            return dict(cfg=cfg,automation=automation,inbox=workflows.inbox(db,u,recs,automation),invoices=billing.listing(db,org) if u["role"]=="Owner" else [],documents=sales_docs.listing(db,org),companies=list(companies.values()),me=u["id"],account=account,staff=staff,stages=stages,records=list(recs.values()),logs=logs,today=str(date.today()))
+            return dict(**leads.state(db,cfg),**modules.state(db,u,cfg),cfg=cfg,industries=templates if u["role"]=="Owner" else {},
+                        automation=automation,inbox=workflows.inbox(db,u,recs,automation),invoices=billing.listing(db,org) if u["role"]=="Owner" else [],documents=sales_docs.listing(db,org),companies=list(companies.values()),me=u["id"],account=account,staff=staff,stages=stages,records=list(recs.values()),logs=logs,today=str(date.today()))
         if action in ("save","remove"):
             key=b.get("id",0)
             check(type(key) is int and (key in recs or (key==0 and action=="save")),"Record unavailable.",404)
@@ -535,7 +684,9 @@ def api(action:str, request:Request, b:dict):
                 cid = recs[key]["contactId"] if key else b.get("contactId")
                 if not key and cid is not None:
                     check(type(cid) is int,"Invalid contact.")
-                    contact = next((r for r in recs.values() if r["contactId"]==cid),None)
+                    contact = db.execute("""SELECT c.name,c.email,coalesce(co.name,'') AS company
+                        FROM contact c LEFT JOIN company co ON co.id=c.company AND co.org=c.org
+                        WHERE c.id=? AND c.org=?""",(cid,org)).fetchone()
                     check(contact,"Contact unavailable.",404)
                     b = dict(b, name=contact["name"],email=contact["email"],company=contact["company"])
                     check(string(b.get("title",""),254),"Enter a title for the new deal.")
@@ -567,7 +718,8 @@ def api(action:str, request:Request, b:dict):
                 workflows.schedule(d,recs.get(key),automation,set_tasks)
                 if u["role"] != "Owner":
                     check(len(d["tasks"]) >= len(previous), "Only owners can remove follow-ups.", 403)
-                check(all(x["contactId"]==cid or x["email"]!=d["email"] for x in recs.values()),"Email already exists.")
+                check(not db.execute("SELECT 1 FROM contact WHERE org=? AND email=? AND id<>?",
+                      (org,d["email"],cid or 0)).fetchone(),"Email already exists. Use contact history to add a deal.")
                 d["version"]=recs[key]["version"]+1 if key else 1
                 if key:
                     customers.update(db,u,recs[key],d,staff)
@@ -588,7 +740,8 @@ def api(action:str, request:Request, b:dict):
                   (org,recs[key]["contactId"])).fetchone(),"Email submission pending. Try again later.",409)
             db.execute("DELETE FROM deal WHERE org=? AND id=?",(org,key))
             cid=recs[key]["contactId"]
-            if db.execute("SELECT 1 FROM deal WHERE org=? AND contact=?",(org,cid)).fetchone():
+            if (db.execute("SELECT 1 FROM deal WHERE org=? AND contact=?",(org,cid)).fetchone()
+                or db.execute("SELECT 1 FROM lead WHERE org=? AND contact=?",(org,cid)).fetchone()):
                 customers.event(db,org,cid,u["name"],"Removed deal · "+(recs[key]["title"] or f"#{key}"))
             else:
                 check(not b.get("keepContact"),"The other deals changed. Reload before deleting.",409)
@@ -599,14 +752,14 @@ def api(action:str, request:Request, b:dict):
             role=b.get("role","Member")
             check(role in ("Member","Viewer") or (role=="Manager" and u["role"]=="Owner"),"Invalid invitation role.",403)
             db.execute("INSERT INTO invitation(key,org,expires,role,issuer) VALUES(?,?,?,?,?)",
-                       (digest(code),org,time.time()+86400,role,u["id"]))
+                       (digest(code),org,int(time.time())+86400,role,u["id"]))
             log(db,u,"Generated a team invitation")
             return {"code":code}
         elif action == "columns":
             _, labels, suggested = csv_source(b.get("csv", ""), fields)
             return dict(labels=labels, suggested=suggested, fields=list(zip(keys, titles))+[(f["key"], f["label"]) for f in fields])
         elif action in ("preview","import"):
-            result=inspect_csv(b.get("csv",""),stages,owners,{x["email"] for x in recs.values()},u["id"],b.get("mapping"),fields)
+            result=inspect_csv(b.get("csv",""),stages,owners,{x["email"] for x in db.execute("SELECT email FROM contact WHERE org=?",(org,))},u["id"],b.get("mapping"),fields)
             signature=digest(json.dumps([org,u["id"],cfg["revision"],digest(b["csv"]),b.get("mapping"),result],sort_keys=True))
             if action=="preview":
                 return dict(result,signature=signature)

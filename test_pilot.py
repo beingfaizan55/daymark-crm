@@ -43,6 +43,7 @@ def iter_until_dot(stream):
 
 
 class Pilot(unittest.TestCase):
+    pg=os.getenv("DAYMARK_TEST_POSTGRES")
     @classmethod
     def setUpClass(cls):
         cls.smtp=socketserver.TCPServer(("127.0.0.1",0),LocalMailbox)
@@ -62,8 +63,13 @@ class Pilot(unittest.TestCase):
             sock.bind(("127.0.0.1",0))
             port=sock.getsockname()[1]
         cls.url=f"http://127.0.0.1:{port}/"
+        env=cls.admin_env()
+        env.pop("DAYMARK_PG_ADMIN",None)
+        env.pop("DAYMARK_TEST_ADMIN",None)
+        if cls.pg:
+            env["DAYMARK_POSTGRES"]=cls.pg
         cls.server=subprocess.Popen([sys.executable,"-m","uvicorn","main:app","--port",str(port),"--log-level","error"],
-            env=dict(os.environ,DAYMARK_DB=str(database),DAYMARK_SMTP_MODE="local",
+            env=dict(env,DAYMARK_DB=str(database),DAYMARK_SMTP_MODE="local",
                      DAYMARK_MAIL_OWNER="mailer@example.com",DAYMARK_MAIL_FROM="sales@example.test",
                      DAYMARK_SMTP_HOST="127.0.0.1",DAYMARK_SMTP_PORT=str(cls.smtp.server_address[1])))
         cls.addClassCleanup(cls.server.wait,timeout=5)
@@ -107,6 +113,76 @@ class Pilot(unittest.TestCase):
         self.call(who,"start",body)
         self.assertEqual(self.call(who,"state")["records"],[])
         return body
+
+    def test_auth_limit(self):
+        for i in range(8):
+            self.call("limited","recover",dict(email="limit@example.test",code="bad"),400)
+        self.call("limited","recover",dict(email="limit@example.test",code="bad"),429)
+        self.call("limited","recover",dict(email="independent@example.test",code="bad"),400)
+
+    def test_workspace_admin(self):
+        operator=self.start("platform")
+        target=self.start("customer")
+        target_id=self.call("customer","state")["cfg"]["id"]
+        previous=self.call("customer","invite")["code"]
+        self.call("customer","save",dict(name="Private",email="private@example.test"))
+        change=dict(org=target_id,suspended=True,current=operator["password"])
+        self.call("customer","workspaceAccess",change,403)
+        self.designate(operator["email"])
+        self.call("platform","workspaceAccess",dict(change,current="wrong"),403)
+        self.call("platform","workspaceAccess",dict(change,org=self.call("platform","state")["cfg"]["id"]),403)
+        panel=self.call("platform","workspaceAccess",change)
+        self.assertNotIn("private@example.test",str(panel))
+        self.assertEqual(panel["events"][0]["target"],target_id)
+        self.call("platform","workspaceAccess",change,409)
+        self.call("customer","state",status=401)
+        self.call("customer","login",target,403)
+        self.call("platform","workspaceAccess",dict(change,suspended=False))
+        self.call("latejoin","join",dict(target,code=previous,email="latejoin@example.test"),400)
+        self.call("customer","login",target)
+        self.assertEqual(len(self.call("customer","state")["records"]),1)
+
+    def designate(self, email):
+        subprocess.run([sys.executable,"operations.py","--db",str(self.database),"designate",email],
+                       env=self.admin_env(), check=True)
+
+    @classmethod
+    def admin_env(cls):
+        env=os.environ.copy()
+        for key in ("DAYMARK_POSTGRES","DAYMARK_PG_ADMIN","DAYMARK_HTTPS_HOST"):
+            env.pop(key,None)
+        if cls.pg:
+            env["DAYMARK_PG_ADMIN"]=os.environ["DAYMARK_TEST_ADMIN"]
+        return env
+
+    def test_postgres_scope(self):
+        if not self.pg:
+            self.skipTest("PostgreSQL only")
+        import postgres
+        self.start("scope1")
+        self.start("scope2")
+        for key in ("scope1","scope2"):
+            self.call(key,"save",dict(name=key,email="same@example.test"))
+        first=self.call("scope1","state")
+        second=self.call("scope2","state")
+        with postgres.connect(self.pg) as conn:
+            db=postgres.Database(conn)
+            self.assertEqual(db.execute("SELECT * FROM deal").fetchall(),[])
+            db.scope(first["cfg"]["id"],first["me"])
+            self.assertEqual(db.execute("SELECT * FROM lead").fetchall(),[])
+            self.assertEqual(len(db.execute("SELECT * FROM lead_config").fetchall()),1)
+            with self.assertRaises(postgres.psycopg.errors.InsufficientPrivilege), conn.transaction():
+                db.execute("INSERT INTO lead(org,contact,kind,data) VALUES(?,?,?,?)",
+                           (second["cfg"]["id"],second["records"][0]["contactId"],"other","{}"))
+            self.assertEqual(db.execute("SELECT name FROM contact").fetchall(),[{"name":"scope1"}])
+            with self.assertRaises(postgres.psycopg.errors.InsufficientPrivilege), conn.transaction():
+                db.execute("INSERT INTO company(org,name,normalized) VALUES(?,?,?)",
+                           (second["cfg"]["id"],"Other","other"))
+            with self.assertRaises(postgres.psycopg.errors.ForeignKeyViolation), conn.transaction():
+                db.execute("INSERT INTO deal(org,contact,data) VALUES(?,?,?)",
+                           (first["cfg"]["id"],second["records"][0]["contactId"],"{}"))
+            conn.commit()
+            self.assertEqual(db.execute("SELECT * FROM deal").fetchall(),[])
 
     def test_password_change(self):
         account=self.start("changer")
@@ -171,6 +247,219 @@ class Pilot(unittest.TestCase):
         self.call("alpha","state",status=401)
         self.call("alpha","login",body)
         self.assertEqual(self.call("alpha","state")["cfg"]["name"],"alpha")
+
+    def test_industry_onboarding(self):
+        account=dict(email="property@example.test",password="only-a-test",name="Owner",org="Homes")
+        self.call("homes","start",account)
+        pending=self.call("homes","state")
+        self.assertTrue(pending["onboarding"])
+        self.call("homes","invite",status=409)
+        self.call("homes","logout")
+        self.call("homes","login",account)
+        self.assertTrue(self.call("homes","state")["onboarding"])
+        self.call("homes","chooseIndustry",dict(template="Unknown"),400)
+        self.call("homes","chooseIndustry",dict(template="Custom business",industry="  "),400)
+        self.call("marine","start",dict(account,email="marine@example.test",org="Boats"))
+        other=self.call("marine","state")
+        self.call("homes","chooseIndustry",dict(template="Real estate",org=other["cfg"]["id"]))
+        self.assertTrue(self.call("marine","state")["onboarding"])
+        self.call("marine","chooseIndustry",dict(template="Custom business",industry="Marine repair"))
+        self.assertEqual(self.call("marine","state")["cfg"]["industry"],"Marine repair")
+        self.call("homes","chooseIndustry",dict(template="Consulting"),409)
+        state=self.call("homes","state")
+        self.assertEqual(state["stages"],["New","Viewing","Offer","Won","Lost"])
+        self.assertEqual(state["cfg"]["field"],"Property type")
+        self.call("homes","save",dict(name="Buyer",email="buyer@example.test",stage="Viewing"))
+        self.assertFalse(self.call("marine","state")["records"])
+        code=self.call("homes","invite")["code"]
+        self.call("agent","join",dict(account,email="agent@example.test",code=code,template="Consulting"))
+        self.assertEqual(self.call("agent","state")["cfg"]["industry"],"Real estate")
+        self.call("agent","chooseIndustry",dict(template="Consulting"),403)
+        self.call("agent","settings",dict(self.settings_body("homes"),industry="Consulting"),403)
+        self.call("homes","settings",dict(self.settings_body("homes"),industry="Property management"))
+        self.call("homes","logout")
+        self.call("homes","login",account)
+        updated=self.call("homes","state")
+        self.assertEqual(updated["cfg"]["industry"],"Property management")
+        self.assertEqual(updated["records"][0]["stage"],"Viewing")
+        self.assertEqual(self.call("agent","state")["cfg"]["industry"],"Property management")
+
+    def test_existing_workspace_industry(self):
+        import sqlite3
+        self.start("existing")
+        self.call("existing","save",dict(name="Client",email="client@example.test",stage="Proposal"))
+        before=self.call("existing","state")
+        if self.pg:
+            import postgres
+            with postgres.connect(self.pg) as db:
+                db.execute("UPDATE org SET industry=NULL WHERE id=%s", (before["cfg"]["id"],))
+        else:
+            with sqlite3.connect(self.database) as db:
+                db.execute("UPDATE org SET industry=NULL WHERE id=?", (before["cfg"]["id"],))
+            db.close()
+        self.assertTrue(self.call("existing","state")["onboarding"])
+        self.call("existing","chooseIndustry",dict(template="Education"))
+        after=self.call("existing","state")
+        self.assertEqual(after["cfg"]["industry"],"Education")
+        self.assertEqual(after["records"],before["records"])
+        self.assertEqual(after["stages"],before["stages"])
+        self.assertEqual(after["cfg"]["field"],before["cfg"]["field"])
+
+    def test_industry_modules(self):
+        account=dict(email="listing@example.test",password="only-a-test",name="Owner",org="Homes")
+        self.call("listing","start",account)
+        catalog=self.call("listing","state")["catalog"]
+        self.assertEqual(len(catalog),27)
+        self.assertTrue(all(len(names)>=3 for names in catalog.values()))
+        self.call("listing","chooseIndustry",dict(template="Real estate",selectedModules=["Orders"]),400)
+        self.call("listing","chooseIndustry",dict(template="Real estate",selectedModules=["Properties"]))
+        state=self.call("listing","state")
+        self.assertEqual([m["name"] for m in state["modules"] if m["enabled"]],["Properties"])
+        m=state["modules"][0]
+        self.call("listing","save",dict(name="Landlord",email="landlord@example.test"))
+        cid=self.call("listing","state")["records"][0]["contactId"]
+        record=dict(module=m["key"],revision=state["moduleRevision"],name="Park road",status="Available",
+                    values={"f2":"95000.00"},contact=cid)
+        self.call("listing","saveModuleItem",dict(record,values={"f2":"NaN"}),400)
+        self.call("listing","saveModuleItem",dict(record,status="Whatever"),400)
+        self.call("listing","saveModuleItem",dict(record,values={"unknown":"1"}),400)
+        item=self.call("listing","saveModuleItem",record)["id"]
+        edit=dict(record,id=item,version=1,status="Sold")
+        self.call("listing","saveModuleItem",edit)
+        self.call("listing","saveModuleItem",edit,409)
+        self.call("listing","deleteModuleItem",edit,409)
+        self.call("apartments","start",dict(account,email="apartments@example.test"))
+        self.call("apartments","state")
+        self.call("apartments","chooseIndustry",dict(template="Real estate"))
+        self.assertFalse(self.call("apartments","state")["modules"][0]["items"])
+        self.call("apartments","saveModuleItem",edit,404)
+        self.call("apartments","deleteModuleItem",edit,404)
+        self.call("apartments","saveModuleItem",record,400)
+        config=dict(m,module=m["key"],revision=state["moduleRevision"])
+        self.call("listing","saveModule",dict(config,fields=[]),400)
+        self.call("listing","saveModule",dict(config,stages=["Listed"]),400)
+        self.call("listing","saveModule",dict(config,enabled=False))
+        self.call("listing","saveModule",config,409)
+        self.call("listing","saveModuleItem",dict(record,revision=2),403)
+        self.call("listing","saveModule",dict(config,revision=2,enabled=True))
+        saved=self.call("listing","state")["modules"][0]["items"][0]
+        self.assertEqual(saved["values"]["f2"],"95000.00")
+        self.call("listing","deleteModuleItem",dict(edit,version=2,revision=3))
+        self.assertFalse(self.call("listing","state")["modules"][0]["items"])
+
+    def test_module_permissions(self):
+        self.start("builder")
+        field=dict(label="Visit",type="date",required=True)
+        body=dict(revision=0,name="Inspections",fields=[field],enabled=True,stages=["Booked","Done"],
+                  access=dict(Manager="edit",Member="view",Viewer="none"))
+        self.call("builder","saveModule",dict(body,name="Settings"),400)
+        self.call("builder","saveModule",dict(body,fields=[field,field]),400)
+        self.call("builder","saveModule",dict(body,access=dict(body["access"],Viewer="edit")),400)
+        key=self.call("builder","saveModule",body)["key"]
+        self.call("builder","moveModule",dict(module=key,revision=1,delta=-1))
+        m=self.call("builder","state")["modules"][-2]
+        self.assertEqual(m["key"],key)
+        f=m["fields"][0]["key"]
+        record=dict(module=key,revision=2,name="Equipment",status="Booked",values={f:"2027-02-14"})
+        self.call("builder","saveModuleItem",dict(record,values={}),400)
+        self.call("builder","saveModuleItem",dict(record,values={f:"2027-02-30"}),400)
+        item=self.call("builder","saveModuleItem",record)["id"]
+        for role in ("Manager","Member","Viewer"):
+            code=self.call("builder","invite",dict(role=role))["code"]
+            self.call(role,"join",dict(name=role,email=role+"@module.test",code=code,password="only-a-test"))
+            panel=self.call(role,"state")
+            self.assertEqual(any(n["key"]==key for n in panel["modules"]),role!="Viewer")
+            if role=="Viewer":
+                self.assertNotIn("Equipment",str(panel))
+            self.call(role,"saveModule",dict(body,revision=2),403)
+            self.call(role,"saveModuleItem",record,200 if role=="Manager" else 403)
+            self.call(role,"deleteModuleItem",dict(record,id=item,version=1),403)
+        self.call("builder","settings",dict(self.settings_body("builder"),currency="PKR"),400)
+        self.call("builder","settings",dict(self.settings_body("builder"),industry="Healthcare"))
+        after=self.call("builder","state")["modules"]
+        self.assertTrue(any(n["name"]=="Appointments" and not n["enabled"] for n in after))
+        self.assertEqual(len(next(n for n in after if n["key"]==key)["items"]),2)
+
+    def test_lead_engine(self):
+        account=dict(email="homes-lead@example.test",name="Sam",org="Homes",password="only-a-test",template="Real estate")
+        self.call("agency","start",account)
+        s=self.call("agency","state")
+        buyer,seller,tenant,*_=s["leadTypes"]
+        self.assertEqual(buyer["name"],"Buyer")
+        form=dict(kind=buyer["key"],name="Amir",email="AMIR@example.test",title="Purchase",
+                  stage="New",source="Website",revision=s["leadRevision"],values={"f4":"Financing"})
+        self.call("agency","saveLead",form,400)
+        form["values"]["f5"]="11000"
+        lead=self.call("agency","saveLead",form)["id"]
+        s=self.call("agency","state")
+        r=s["leads"][0]
+        self.assertEqual(r["score"],40)
+        self.assertEqual(r["owner"],s["me"])
+        self.assertTrue(r["due"])
+        self.assertEqual(s["records"],[])
+        rental=dict(form,kind=tenant["key"],title="Rental",values={"f1":"500"})
+        self.call("agency","saveLead",rental,409)
+        cid=r["contactId"]
+        self.call("agency","saveLead",dict(rental,contactId=cid))
+        self.call("agency","saveLead",dict(form,id=lead,version=1,stage="Viewing",values={"f4":"Cash","f5":"900"}))
+        self.call("agency","saveLead",dict(form,id=lead,version=1),409)
+        pair=self.call("agency","state")["leads"]
+        self.assertEqual([x["contactId"] for x in pair],[cid,cid])
+        self.assertEqual(pair[0]["stage"],"New")
+        self.assertNotIn("f5",pair[1]["values"])
+        convert=dict(kind=buyer["key"],id=lead,revision=s["leadRevision"],version=2)
+        self.call("agency","convertLead",convert)
+        self.call("agency","convertLead",convert,409)
+        self.call("agency","convertLead",dict(convert,version=3),409)
+        sale=self.call("agency","state")
+        self.assertEqual(len(sale["records"]),1)
+        self.assertEqual(sale["records"][0]["contactId"],cid)
+        self.assertEqual(sale["records"][0]["title"],"Purchase")
+        self.assertEqual(sale["leads"][0]["stage"],"New")
+        listing=self.call("agency","saveLead",dict(form,kind=seller["key"],contactId=cid,title="Sale",
+                    values={"f0":"Park Road"}))["id"]
+        payload=dict(convert,kind=seller["key"],id=listing,version=1,moduleRevision=s["moduleRevision"])
+        self.call("agency","convertLead",dict(payload,destination={"f2":"bad"}),400)
+        self.call("agency","convertLead",dict(payload,destination={"f0":"Park Road"}))
+        prop=self.call("agency","state")["modules"][0]["items"][0]
+        self.assertEqual(prop["contact"],cid)
+        self.assertEqual(prop["values"]["f0"],"Park Road")
+        self.assertEqual(len(self.call("agency","state")["records"]),1)
+
+    def test_lead_access_and_rules(self):
+        self.start("routing")
+        for role in ("Member","Viewer"):
+            code=self.call("routing","invite",dict(role=role))["code"]
+            self.call(role,"join",dict(code=code,email=role+"@route.test",name=role,password="only-a-test"))
+            self.call(role,"state")
+        s=self.call("routing","state")
+        spec=dict(key="fA",label="Plan",type="choice",options=["Pro","Basic"],points=70,required=True,match="Pro")
+        body=dict(name="Trial",pipeline="Demo pipeline",fields=[spec],stages=["Received","Demo"],
+                  sources=["Online"],threshold=70,route="rotate",target="deal",days=2,step="Call",revision=s["leadRevision"])
+        self.call("Member","saveLeadType",body,403)
+        self.call("routing","saveLeadType",dict(body,stages=["Converted"]),400)
+        key=self.call("routing","saveLeadType",body)["key"]
+        self.call("routing","saveLeadType",body,409)
+        form=dict(revision=body["revision"]+1,kind=key,stage="Received",source="Online",name="Chris",
+                  email="demo@route.test",title="Demo",values={"fA":"Basic"})
+        self.call("Viewer","saveLead",form,403)
+        self.call("Member","saveLead",dict(form,values={"fA":"Typo"}),400)
+        lid=self.call("Member","saveLead",form)["id"]
+        self.call("routing","saveLead",dict(form,email="demo2@route.test"))
+        state=self.call("routing","state")
+        self.assertEqual({r["owner"] for r in state["leads"]},{s["me"],self.ids["Member"]})
+        self.assertEqual(state["leads"][0]["next"],"Call")
+        self.assertFalse(state["leads"][0]["qualified"])
+        self.call("Member","convertLead",dict(form,id=lid,version=1),400)
+        self.call("Member","leadNote",dict(form,id=lid,version=1,medium="Call",note="Follow up"))
+        self.assertEqual(len(self.call("routing","state")["leads"][1]["events"]),2)
+        self.call("routing","saveLeadType",dict(body,kind=key,revision=form["revision"],fields=[],threshold=0),400)
+        self.start("unrelated-leads")
+        other=self.call("unrelated-leads","state")
+        self.assertEqual(other["leads"],[])
+        self.call("unrelated-leads","saveLead",dict(form,id=lid,revision=other["leadRevision"],
+                  kind=other["leadTypes"][0]["key"],version=2),404)
+        self.call("routing","saveLead",dict(form,owner=other["me"],email="other@route.test"),400)
 
     def test_workspaces(self):
         self.start("one")
@@ -376,7 +665,8 @@ class Pilot(unittest.TestCase):
         self.server.terminate()
         self.server.wait(timeout=5)
         copy=Path(self.temp.name)/"restored.db"
-        shutil.copyfile(Path(self.temp.name)/"test.db",copy)
+        if not self.pg:
+            shutil.copyfile(Path(self.temp.name)/"test.db",copy)
         self.launch(copy)
         self.assertEqual(self.call("recover","state")["records"],before["records"])
         self.assertEqual(self.call("isolated","state")["records"],[])
@@ -736,13 +1026,15 @@ class Pilot(unittest.TestCase):
         self.assertFalse(self.call("trigger","reminders")["items"])
 
     def test_installation_recovery(self):
+        if self.pg:
+            self.skipTest("SQLite backup only")
         import operations, sqlite3, contextlib
         self.start("operator")
         self.call("operator","backupNow",status=403)
         self.call("operator","save",dict(name="Test",email="buyer@example.test"))
         def manage(action):
             subprocess.run([sys.executable,"operations.py","--db",str(self.database),action,
-                            "operator@example.com"],check=True,stdout=subprocess.PIPE)
+                            "operator@example.com"],env=self.admin_env(),check=True,stdout=subprocess.PIPE)
         manage("designate")
         self.call("operator","invite")
         self.call("operator","issueRecovery",dict(current="only-a-test"))

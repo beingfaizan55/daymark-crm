@@ -115,8 +115,8 @@ def handle(db,user,action,b,cfg,records,text,check_date):
                        (json.dumps(doc),org,key))
             label="Revised"
         else:
-            key=db.execute("INSERT INTO sales_document(org,deal,status,data,attachment) VALUES(?,?,?,?,?)",
-                           (org,deal,status,json.dumps(doc),blob)).lastrowid
+            key=db.execute("INSERT INTO sales_document(org,deal,status,data,attachment) VALUES(?,?,?,?,?) RETURNING id",
+                           (org,deal,status,json.dumps(doc),blob)).fetchone()["id"]
             label="Filed" if blob else "Created"
     elif action=="documentStatus":
         status=b.get("status")

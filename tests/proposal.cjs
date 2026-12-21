@@ -8,6 +8,9 @@ const path = require('node:path');
 const {once} = require('node:events');
 
 async function run(){
+  delete process.env.DAYMARK_POSTGRES;
+  delete process.env.DAYMARK_PG_ADMIN;
+  delete process.env.DAYMARK_HTTPS_HOST;
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'daymark-'));
   const server=spawn(process.env.PYTHON||'python', ['-m','uvicorn','main:app','--port','0'], {
     env:{...process.env,DAYMARK_MAIL_OWNER:'',DAYMARK_DB:path.join(dir,'pilot.sqlite3')}
@@ -25,6 +28,12 @@ async function run(){
     assert(url,'Server failed to start');
     browser=await chromium.launch(process.env.CHROME ? {executablePath:process.env.CHROME} : {});
     for(const width of [1366,390]){
+      await require('./pipeline.cjs')(browser,url,width);
+      if(process.env.PIPELINE_ONLY)continue;
+      await require('./leads.cjs')(browser,url,width);
+      if(process.env.LEADS_ONLY)continue;
+      await require('./modules.cjs')(browser,url,width);
+      if(process.env.MODULES_ONLY)continue;
       const page=await browser.newPage({viewport:{width,height:844}});
       const errors=[];
       page.on('pageerror',e=>errors.push(e.message));
@@ -214,6 +223,14 @@ async function run(){
       await page.fill('[name=email]',`owner${width}@example.test`);
       await page.fill('[name=password]','test-only-123');
       await click('#start .primary');
+      await page.waitForSelector('#chooseIndustry');
+      await page.reload();
+      await page.selectOption('#chooseIndustry [name=template]','Other · Enter your own');
+      await page.locator('#customIndustry input').fill('Marine repair');
+      await page.selectOption('#chooseIndustry [name=template]','Real estate');
+      await page.getByText('Viewing',{exact:true}).waitFor();
+      await page.selectOption('#chooseIndustry [name=template]','Marketing agency');
+      await click('#chooseIndustry .primary');
       await page.waitForSelector('.stats');
       assert.equal((await stats())[3],'0');
       await navigate('Reports');
@@ -524,6 +541,15 @@ async function run(){
       require('node:child_process').execFileSync(process.env.PYTHON||'python',['operations.py','--db',path.join(dir,'pilot.sqlite3'),'designate',accountEmail]);
       await navigate('Overview');
       await navigate('Admin');
+      await page.fill('#workspaceSearch','Fieldwork');
+      await click('[data-act=manageWorkspace]');
+      await page.fill('#workspaceAccess [name=current]','restored-test-123');
+      await click('#workspaceAccess .primary');
+      await page.getByText('Suspended · Fieldwork Studio',{exact:false}).first().waitFor();
+      await click('[data-act=manageWorkspace]:text-is("Reactivate")');
+      await page.fill('#workspaceAccess [name=current]','restored-test-123');
+      await click('#workspaceAccess .primary');
+      await page.getByText('Reactivated · Fieldwork Studio',{exact:false}).first().waitFor();
       await click('[data-act=backupNow]');
       await page.locator('.card .grow').filter({hasText:'daymark-manual'}).first().waitFor();
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Admin overflow');

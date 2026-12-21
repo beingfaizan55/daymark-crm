@@ -11,10 +11,10 @@ def require(ok, message, status=400):
 def company_id(db, org, name):
     if not name:
         return None
-    db.execute("INSERT OR IGNORE INTO company(org,name,normalized) VALUES(?,?,?)",
+    db.execute("INSERT INTO company(org,name,normalized) VALUES(?,?,?) ON CONFLICT(org,normalized) DO NOTHING",
                (org, name, name.casefold()))
     return db.execute("SELECT id FROM company WHERE org=? AND normalized=?",
-                      (org, name.casefold())).fetchone()[0]
+                      (org, name.casefold())).fetchone()["id"]
 
 
 def event(db, org, contact, actor, description):
@@ -33,15 +33,15 @@ def deal_json(record):
 
 def new_contact(db, org, record):
     company = company_id(db, org, record["company"])
-    return db.execute("INSERT INTO contact(org,name,email,company,fields) VALUES(?,?,?,?,?)",
-                      (org,record["name"],record["email"],company,json.dumps(profile(record)))).lastrowid
+    return db.execute("INSERT INTO contact(org,name,email,company,fields) VALUES(?,?,?,?,?) RETURNING id",
+                      (org,record["name"],record["email"],company,json.dumps(profile(record)))).fetchone()["id"]
 
 
 def insert(db, org, record, actor="Daymark", contact=None, action="Created"):
     if contact is None:
         contact = new_contact(db,org,record)
-    key = db.execute("INSERT INTO deal(org,contact,data) VALUES(?,?,?)",
-                     (org,contact,deal_json(record))).lastrowid
+    key = db.execute("INSERT INTO deal(org,contact,data) VALUES(?,?,?) RETURNING id",
+                     (org,contact,deal_json(record))).fetchone()["id"]
     title = record.get("title") or f"Deal #{key}"
     event(db,org,contact,actor,f'{action} {title} · {record["stage"]} · {record["amount"]}')
     return key
@@ -88,8 +88,8 @@ def migrate(db):
 
 
 def records(db, org):
-    rows = db.execute("""SELECT d.id,d.data,c.id AS contactId,c.name,c.email,c.fields,
-                         c.company AS companyId,COALESCE(co.name,'') AS company
+    rows = db.execute("""SELECT d.id,d.data,c.id AS "contactId",c.name,c.email,c.fields,
+                         c.company AS "companyId",COALESCE(co.name,'') AS company
                          FROM deal d JOIN contact c ON c.id=d.contact AND c.org=d.org
                          LEFT JOIN company co ON co.id=c.company AND co.org=c.org
                          WHERE d.org=? ORDER BY d.id DESC""",(org,))

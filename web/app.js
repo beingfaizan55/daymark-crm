@@ -1,7 +1,10 @@
 'use strict';
+const hosted=location.protocol==='https:';
 const root=document.querySelector('#root'), modal=document.querySelector('#modal'), toast=document.querySelector('#toast');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const paths={
+  Leads:'M3 4h18l-7 8v7l-4 2v-9z',
+  Modules:'M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M17 14v6 M14 17h6',
   menu:'M3 5h18M3 12h18M3 19h18',
   search:'M17 17l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
   play:'M8 6v12l10-6z M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
@@ -25,7 +28,7 @@ const paths={
   plus:'M12 4v16 M4 12h16',exit:'M10 4H4v16h6 M9 12h12 M16 7l5 5-5 5',
   arrow:'M4 12h16 M15 7l5 5-5 5',x:'M6 6l12 12 M18 6 6 18'
 };
-const icon=k=>`<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k]}"/></svg>`;
+const icon=k=>`<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k]||paths.Modules}"/></svg>`;
 const logo='<div class="brand"><svg viewBox="0 0 32 32" fill="#aff4cd"><path d="M2 3h11a13 13 0 0 1 0 26H2l8-8h3a5 5 0 0 0 0-10h-3z"/><circle cx="6" cy="16" r="4"/></svg>Daymark</div>';
 const btn=(a,t,c='',v='')=>`<button type="button" data-act="${a}" data-val="${esc(v)}" class="${c}">${t}</button>`;
 const input=(label,k,v='',attrs='')=>`<label>${esc(label)}<input name="${k}" value="${esc(v)}" ${attrs}></label>`;
@@ -62,7 +65,7 @@ function accountPage(){
       ${btn('accountDialog','Change password','','changePassword')}</section>
     <section class="card stack"><div class="between wrap"><h2>Recovery code</h2>
       <span class="badge ${hasRecovery?'':'gray'}">${hasRecovery?'Active':'Not set up'}</span></div>
-      <p>Save a single-use code before you forget your password. This local pilot cannot send reset emails.</p>
+      <p>Save a single-use code before you forget your password. This pilot cannot send reset emails.</p>
       <div class="flex wrap">${btn('accountDialog',hasRecovery?'Replace code':'Generate recovery code','primary','issueRecovery')}
       ${hasRecovery?btn('accountDialog','Revoke code','warn','revokeRecovery'):''}</div>
     </section>
@@ -161,8 +164,8 @@ function landing(view='home'){
       <div class="kicker">Sales CRM for small teams</div>
       <h1>Every lead.<br><em>A clear next step.</em></h1>
       <p>Track deals, plan follow-ups and turn proposals into paid invoices in one shared workspace.</p>
-      <div class="homeActions">${data?btn('pipelineLink','View pipeline '+icon('arrow'),'solid'):btn('start','Create workspace '+icon('arrow'),'solid')+btn('demo',icon('play')+'Try the demo','demoBtn')}</div>
-      <small>${data?'You’re signed in.':'Try 10 sample deals. No sign-up needed.'}</small>
+      <div class="homeActions">${data?btn('pipelineLink','View pipeline '+icon('arrow'),'solid'):btn('start','Create workspace '+icon('arrow'),'solid')+(hosted?'':btn('demo',icon('play')+'Try the demo','demoBtn'))}</div>
+      <small>${data?'You’re signed in.':hosted?'Choose your industry after signing in.':'Try 10 sample deals. No sign-up needed.'}</small>
     </div></div>
     <section class="tour homeWidth" id="product" aria-label="Interactive sample">
       <div class="tourHead"><div><span class="tag">Interactive tour</span><h2>Inside Daymark</h2></div>
@@ -176,15 +179,15 @@ function landing(view='home'){
       ['Billing','From quote to invoice','Turn an accepted quote into an invoice, record payments and check the remaining balance.']
     ].map(([symbol,title,copy])=>`<article>${icon(symbol)}<h2>${title}</h2><p>${copy}</p></article>`).join('')}</section>
     <section id="faq" class="homeWidth"><h2>Before you start</h2><div>${[
-      ['Can I explore without an account?','Yes. Try the demo to explore ten fictional deals. Sign out to leave the demo. Create a workspace to keep your work.'],
+      hosted?['How do I get started?','Create a workspace or join your team with an invitation code.']:['Can I explore without an account?','Yes. Try the demo to explore ten fictional deals. Sign out to leave the demo. Create a workspace to keep your work.'],
       ['How do I bring my team in?','Generate a single-use invitation in Team. A teammate can choose Join a team in a separate browser profile on this computer. Codes expire after 24 hours.'],
-      ['Where does my data live?','This pilot stores data and local backups on this computer. Use fictional customer records and a test password.']
+      ['Where does my data live?','Your workspace data is stored on the configured database server. Ask your administrator about backups.']
     ].map(([q,a])=>`<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div></section>
     <div class="homeEnd homeWidth">
-      <h2>${data?'Back to your workspace':'See Daymark in action'}</h2>
-      ${data?btn('workspace','Open workspace '+icon('arrow'),'solid'):btn('demo',icon('play')+'Try the demo','solid')}
+      <h2>${data?'Back to your workspace':hosted?'Set up your workspace':'See Daymark in action'}</h2>
+      ${data?btn('workspace','Open workspace '+icon('arrow'),'solid'):hosted?btn('start','Create workspace','solid'):btn('demo',icon('play')+'Try the demo','solid')}
     </div>
-    <footer class="homeWidth">${logo}<span>Local pilot · Fictional data only</span>${enter}</footer>
+    <footer class="homeWidth">${logo}<span>Pilot · Fictional data only</span>${enter}</footer>
   </div>`;
   showPreview(0);
   document.getElementById(view).scrollIntoView({behavior:'instant'});
@@ -207,7 +210,7 @@ window.addEventListener('hashchange',routeHome);
 function auth(mode='login'){
   window.scrollTo(0,0);
   document.title='Daymark · Sign in';
-  reportRange='all';calendarDay='';queueOwner='';queuePeriod='all';
+  pipeline.scope='';leadFilter='';leadView='list';reportRange='all';calendarDay='';queueOwner='';queuePeriod='all';
   installation=null;document.body.classList.remove('viewer');mailbox=null;data=null;page='Overview';preview=csv=null;
   const start=mode==='start',login=mode==='login',join=mode==='join',recover=mode==='recover';
   root.innerHTML=`<section class="login">
@@ -216,8 +219,8 @@ function auth(mode='login'){
     </div>
     <div class="entry"><a class="backHome" href="#home">← Daymark home</a><h1>${start?'Create a workspace':join?'Join a team':recover?'Reset password':'Welcome back'}</h1>
     <form class="stack" id="${mode}">${start?input('Business name','org','','required')+
-    '<div class="grid">'+select('Template','template',['Marketing agency','Software studio','Consulting','Custom business'])+select('Currency','currency',['USD','GBP','EUR','CAD','AUD','PKR','AED','INR'])+'</div>'+
-    input('Custom field label (optional)','field','','placeholder="Use template default" maxlength="40"'):''}
+    select('Currency','currency',['USD','GBP','EUR','CAD','AUD','PKR','AED','INR'])+
+    '<small>Choose your industry on the next screen.</small>':''}
     ${join?input('Invitation code','code','','required'):''}
     ${recover?'<p>Enter the single-use code you saved in Account. This pilot does not send reset emails.</p>':''}
     ${login||recover?'':input('Your name','name','','required')}
@@ -226,8 +229,53 @@ function auth(mode='login'){
     ${msg}${submit(recover?'Reset password':login?'Sign in':start?'Create workspace':'Join workspace')}</form>
     ${login?btn('recover','Forgot password?','flat'):''}
     <div class="links">${login?btn('start','Create workspace','flat'):btn('login','Sign in','flat')}${join?'':btn('join','Join with code','flat')}</div>
-    <hr class="divider">${btn('demo','Explore with sample data '+icon('arrow'))}<small style="margin-top:12px;text-align:center">Local pilot · Use fictional data and a test password.</small></div>
+    <hr class="divider">${hosted?'':btn('demo','Explore with sample data '+icon('arrow'))}<small style="margin-top:12px;text-align:center">Pilot · Use fictional data and a test password.</small></div>
     </section>`;
+}
+function industrySetup(){
+  document.title='Choose your industry · Daymark';
+  const {cfg,industries}=data;
+  const choices=Object.keys(industries).filter(k=>k!=='Custom business').sort();
+  root.innerHTML=`<section class="login industry">
+    <div class="hero">${logo}<h1>Your team.<br><span>Your workflow.</span></h1>
+    <p>Share a pipeline with your team. Each workspace keeps its own customers, deals and settings.</p></div>
+    <div class="entry">
+      <div class="between"><span class="tag">${esc(cfg.name)}</span>${btn('logout','Sign out','flat')}</div>
+      <h1>Choose your industry</h1>
+      <form class="stack" id="chooseIndustry">
+        <p>${cfg.template?'Your existing stages, fields and deals will stay the same.':'Choose a starting pipeline for your team. You can customize stages and fields in Settings.'}</p>
+        ${select('Industry','template',[['','Select an industry'],...choices,['Custom business','Other · Enter your own']],cfg.template)}
+        <div hidden id="customIndustry">${input('Industry name','industry','','maxlength="40" placeholder="e.g. Marine repair"')}</div>
+        <div id="industryPreview" class="card stack" aria-live="polite" hidden></div>
+        <div id="chooseModules" hidden></div>
+        <label class="done"><input type="checkbox" name="inviteTeam">Go to team invitations after setup</label>
+        ${msg}${submit('Open workspace '+icon('arrow'))}
+      </form>
+    </div></section>`;
+  const form=root.querySelector('#chooseIndustry');
+  const {template,industry}=form.elements;
+  template.required=true;
+  function previewIndustry(){
+    const custom=template.value==='Custom business';
+    industry.required=custom;
+    industry.disabled=!custom;
+    form.querySelector('#customIndustry').hidden=!custom;
+    const choices=form.querySelector('#chooseModules');
+    choices.hidden=!template.value;
+    choices.innerHTML=!template.value?'':`<h3>Choose modules</h3><small>Change these any time in Modules. Core CRM pages stay available.</small>
+      <div class="grid">${data.catalog[template.value].map(name=>`<label class="done"><input type="checkbox" name="selectedModules" value="${esc(name)}" checked>${esc(name)}</label>`).join('')}</div>`;
+    const box=form.querySelector('#industryPreview');
+    box.hidden=!template.value||!!cfg.template;
+    if(box.hidden)return;
+    const [field,...middle]=industries[template.value];
+    box.innerHTML=`<div class="tag">Your pipeline</div>
+      <div class="flex wrap">${['New',...middle].map(s=>'<span class="badge">'+esc(s)+'</span>').join(icon('arrow'))}
+      ${icon('arrow')}<span>Won / Lost</span></div>
+      <p>Deal field · <b>${esc(field)}</b></p>`;
+  }
+  template.onchange=previewIndustry;
+  previewIndustry();
+  window.scrollTo(0,0);
 }
 const person=id=>data.staff.find(x=>x.id===id)?.name||'Unassigned';
 const avatar=(name,i)=>`<div class="avatar a${i%4}">${esc(name.trim().split(/\s+/).slice(0,2).map(x=>x[0]).join('').toUpperCase())}</div>`;
@@ -268,14 +316,17 @@ function calendar(){
   const totals=new Map();
   for(const t of tasks)totals.set(t.due,(totals.get(t.due)||0)+1);
   const selected=tasks.filter(t=>t.due===calendarDay);
+  const events=[...(queueOwner?[]:data.moduleDates),...leadDates().filter(d=>!queueOwner||String(d.owner)===queueOwner)];
+  const byDay=indexDeals(events,'date');
+  const scheduled=byDay.get(calendarDay)||[];
   const days=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=>`<b>${d}</b>`);
   for(let i=0;i<(first.getUTCDay()+6)%7;i++)days.push('<span></span>');
   for(let n=1;n<=last.getUTCDate();n++){
     const key=month+'-'+String(n).padStart(2,'0');
-    const count=totals.get(key)||0;
-    days.push(`<button class="date-cell" data-act="day" data-val="${key}" aria-label="${day(key)}, ${count} pending"
+    const count=totals.get(key)||0, extra=byDay.get(key)?.length||0;
+    days.push(`<button class="date-cell" data-act="day" data-val="${key}" aria-label="${day(key)}, ${count} pending, ${extra} other dates"
       aria-pressed="${key===calendarDay}" ${key===data.today?'aria-current="date"':''}>
-      ${n}${count?`<span class="badge ${key<data.today?'red':''}">${count}</span>`:''}</button>`);
+      ${n}${count+extra?`<span class="badge ${count&&key<data.today?'red':''}">${count+extra}</span>`:''}</button>`);
   }
   const contacts=deals.map(r=>[r.id,r.name+' · '+r.email+(r.title||linkedDeals(r.contactId).length>1?' · '+dealName(r):'')]);
   return `<div class="between wrap filters">
@@ -286,10 +337,11 @@ function calendar(){
       <h2 aria-live="polite">${caption}</h2>
       <button aria-label="Next month" data-act="month" data-val="1" ${month==='9999-12'?'disabled':''}>›</button></div>
       <div class="month-grid">${days.join('')}</div>
-      <small>Counts show pending follow-ups. Red counts are overdue.</small>
+      <small>Counts include deal and lead follow-ups and module dates. Red indicates overdue follow-ups. Select Everyone to see module dates.</small>
     </section><section class="card agenda">
-      <h2 aria-live="polite">${day(calendarDay)} · ${selected.length} pending</h2>
-      ${rows(selected)||empty('No follow-ups scheduled for this date.')}
+      <h2 aria-live="polite">${day(calendarDay)} · ${selected.length+scheduled.filter(d=>d.lead).length} pending</h2>
+      ${rows(selected)||empty('No deal follow-ups scheduled for this date.')}
+    ${scheduled.length?`<hr class="divider"><h3>Lead follow-ups and module dates</h3>${moduleDatesList(scheduled)}`:''}
       <hr class="divider">
       ${contacts.length?`<div class="stack">${select('Schedule for','scheduleContact',contacts,contacts[0][0])}${btn('schedule',icon('plus')+'Schedule follow-up','primary')}</div>`:'<p>No open deals for this owner.</p>'}
       ${totals.get('')?btn('undated',totals.get('')+' undated '+icon('arrow'),'flat'):''}
@@ -297,7 +349,8 @@ function calendar(){
 }
 function followUps(){
   const deals=openDeals();
-  const tasks=pending(deals);
+  const leadTasks=data.leads.filter(r=>openLead(r)&&r.next&&(!queueOwner||String(r.owner)===queueOwner));
+  const tasks=[...pending(deals),...leadTasks].sort(byDue);
   const periods=[
     ['all','All',()=>true],
     ['late','Overdue',t=>t.due&&t.due<data.today],
@@ -311,7 +364,7 @@ function followUps(){
     ${periods.map(([id,label,match])=>`<button data-act="period" data-val="${id}" aria-pressed="${queuePeriod===id}">${label} ${tasks.filter(match).length}</button>`).join('')}
     </div>${ownerFilter()}</div>
     <div class="split"><section class="card"><h2>Open follow-ups</h2>
-    ${rows(filtered)||empty('No follow-ups match this view.')}</section>
+    ${filtered.map(r=>r.kind?leadTaskRow(r):rows([r])).join('')||empty('No follow-ups match this view.')}</section>
     <section class="card"><h2>Missing details</h2><p>All open deals for this owner missing a date, next step or owner.</p>
     ${rows(deals.filter(gap))||empty('All open deals have a plan.')}</section></div>`;
 }
@@ -330,8 +383,8 @@ function openFinder(){
     <input id="findAll" aria-label="Search workspace" type="search" placeholder="Search contacts, deals, companies or pages…" autocomplete="off">
     <div id="matches"></div></div>`;
   const field=modal.querySelector('#findAll'),list=modal.querySelector('#matches');
-  const destinations=[...root.querySelectorAll('nav button')].map(b=>[b.dataset.val,'Go to page','page',b.dataset.val]);
-  const entries=[...destinations,...data.records.map(r=>[r.name,[r.title,r.company,r.email,r.stage].filter(Boolean).join(' · '),'edit',r.id]),
+  const destinations=[...root.querySelectorAll('nav button')].map(b=>[pageTitle(b.dataset.val),'Go to page','page',b.dataset.val]);
+  const entries=[...destinations,...data.leads.map(r=>[r.title,r.name+' · '+r.email+' · '+leadType(r.kind).name,'leadOpen',r.id]),...activeModules().flatMap(m=>m.items.map(r=>[r.name,m.name+' · '+r.status,'moduleItem',m.key+':'+r.id])),...data.records.map(r=>[r.name,[r.title,r.company,r.email,r.stage].filter(Boolean).join(' · '),'edit',r.id]),
     ...data.companies.map(c=>[c.name,'Company','company',c.id])];
   field.oninput=()=>{
     const q=field.value.toLowerCase().trim();
@@ -368,9 +421,9 @@ function distribution(lanes,open){
 }
 function overview(){
   const rs=data.records, open=rs.filter(active), tasks=pending(open), due=tasks.filter(outstanding), won=rs.filter(r=>r.stage==='Won');
-  const stats=[['Open pipeline',total(open),open.length+' active deals','Pipeline'],['Won value',total(won),won.length+' won deals','Pipeline'],['Due or late',due.length,due.filter(r=>r.due<data.today).length+' overdue','Follow-ups'],['Contacts',uniquePeople(rs),uniquePeople(rs.filter(gap))+' missing details','Contacts']];
+  const stats=[['Open pipeline',total(open),open.length+' active deals','Pipeline'],['Won value',total(won),won.length+' won deals','Pipeline'],['Due or late',due.length,due.filter(r=>r.due<data.today).length+' overdue','Follow-ups'],['Contacts',leadPeople().length,uniquePeople(rs.filter(gap))+' missing details','Contacts']];
   const lanes=data.stages.slice(0,-2).map(s=>open.filter(r=>r.stage===s));
-  return `<div class="grid stats">${stats.map(([title,value,sub,link],i)=>btn('page',`<span class="between">${title}${icon(link)}</span><strong>${value}</strong><small>${sub}</small>`,'card '+(!i?'first':''),link)).join('')}</div>
+  return ` ${leadDashboard()}${moduleOverview()}<div class="grid stats">${stats.map(([title,value,sub,link],i)=>btn('page',`<span class="between">${title}${icon(link)}</span><strong>${value}</strong><small>${sub}</small>`,'card '+(!i?'first':''),link)).join('')}</div>
     <div class="split"><section class="card"><div class="between"><h2>Follow-up queue</h2>${btn('page','View all '+icon('arrow'),'flat','Follow-ups')}</div>
     ${!rs.length?`<div class="empty"><h3>Start your pipeline</h3><p>Add your first contact${can('import')?' or preview a CSV file':''}.</p>${btn('edit','Add contact','primary')}${can('import')?btn('page','Import CSV','','Import'):''}</div>`:rows(due.slice(0,5))||empty('No follow-ups due today.')}
     ${tasks.some(r=>r.due>data.today)?'<hr class="divider"><p class="tag">Coming up</p>'+rows(tasks.filter(r=>r.due>data.today).slice(0,3)):''}</section>
@@ -400,6 +453,10 @@ function contacts(rs){
   return `<table><thead><tr><th>Contact</th><th>Customer</th><th>Company</th><th>Stage</th><th>Value</th><th>Owner</th><th>Follow-up</th></tr></thead>
     <tbody>${list.map(r=>{
       const deals=linkedDeals(r.contactId),many=deals.length>1;
+      if(!deals.length)return `<tr data-act="customer" data-val="${r.contactId}">
+        <td>${btn('customer',esc(r.name),'flat',r.contactId)}<small>${esc(r.email)}</small></td>
+        <td>${btn('customer','Lead history','flat',r.contactId)}</td><td>${esc(r.company)}</td>
+        <td colspan="4">Lead contact · No deals yet</td></tr>`;
       return `<tr data-act="${many?'customer':'edit'}" data-val="${many?r.contactId:r.id}">
         <td>${btn(many?'customer':'edit',esc(r.name),'flat',many?r.contactId:r.id)}<small>${esc(r.email)}</small></td>
         <td>${btn('customer',deals.length+(many?' deals':' deal')+' · History','flat',r.contactId)}</td>
@@ -410,17 +467,18 @@ function contacts(rs){
 }
 function companies(query=''){
   const matches=data.companies.filter(c=>[c.name,c.phone,c.website].join(' ').toLowerCase().includes(query));
+  const allByCompany=indexDeals(leadPeople(),'companyId');
   return matches.map(c=>{
     const deals=data.byCompany.get(c.id)||[];
     return `<button class="row" data-act="company" data-val="${c.id}">
     ${avatar(c.name,c.id)}<span class="grow"><b>${esc(c.name)}</b>
-    <small>${uniquePeople(deals)} contacts · ${deals.length} deals</small></span>
+    <small>${allByCompany.get(c.id)?.length||0} contacts · ${deals.length} deals</small></span>
     <span class="company-value"><b>${total(deals.filter(active))}</b><small>Open pipeline</small></span>${icon('arrow')}</button>`;
   }).join('')||empty('No companies found.');
 }
 function editCompany(id){
   const c=data.companies.find(c=>c.id===id)||{};
-  const contacts=id?people(data.records.filter(r=>r.companyId===id)):[];
+  const contacts=id?leadPeople().filter(r=>r.companyId===id):[];
   modal.innerHTML=`<form class="stack" id="saveCompany" data-id="${id}" data-version="${c.version||0}">
     <div class="between"><h2>${id?'Company details':'Add company'}</h2>${btn('close','Close','flat')}</div>
     ${input('Company name','name',c.name,'required maxlength="254"')}
@@ -512,11 +570,14 @@ function timeline(events){
   return events.map(e=>`<div class="event"><small>${esc(e.actor)} · ${esc(e.at)} UTC</small>${esc(e.description)}</div>`).join('');
 }
 async function customer(cid){
-  const deals=linkedDeals(cid),r=deals[0];
+  const deals=linkedDeals(cid),inquiries=data.leads.filter(l=>l.contactId===cid),r=deals[0]||inquiries[0];
   if(!r)throw Error('Contact unavailable. Refresh to try again.');
   modal.innerHTML=`<div class="stack customer"><div class="between">
     <div class="grow"><h2>${esc(r.name)}</h2><p>${esc(r.email)}</p></div>${btn('close','Close','flat')}</div>
     ${r.companyId?`<div>${btn('company',esc(r.company)+' '+icon('arrow'),'flat',r.companyId)}</div>`:''}
+    <section><div class="between wrap"><h3>Leads · ${inquiries.length}</h3>
+      ${me.role!=='Viewer'?btn('leadForContact',icon('plus')+'New lead','',cid):''}</div>
+      ${inquiries.map(l=>btn('leadOpen',`<span class="grow">${esc(l.title)}<small>${esc(leadType(l.kind).name)} · ${esc(l.stage)}</small></span>${icon('arrow')}`,'row',l.id)).join('')}</section>
     <section><div class="between wrap"><h3>Deals · ${total(deals.filter(active))} open</h3>
     ${btn('addDeal',icon('plus')+'Add deal','primary',cid)}</div>
     ${deals.map(d=>`<button class="row" data-act="edit" data-val="${d.id}"><span class="grow"><b>${esc(dealName(d))}</b>
@@ -524,7 +585,7 @@ async function customer(cid){
     ${owner?btn('mail','Customer email','',cid):''}
     <details><summary>Documents</summary><div class="stack">
     ${documentRows(data.documents.filter(d=>deals.some(r=>r.id===d.deal)))}
-    ${btn('newDoc','New document','',r.id)}</div></details>
+    ${deals.length?btn('newDoc','New document','',r.id):''}</div></details>
     <form id="interaction"  class="stack" data-cid="${cid}"><h3>Log an interaction</h3>
     ${select('Type','kind',['Note','Call','Meeting','Email'],'Note')}
     <label>Details<textarea name="note" rows="2" required maxlength="2000"></textarea></label>
@@ -534,12 +595,6 @@ async function customer(cid){
   const box=modal.querySelector('#timeline');
   const result=await api('history',{contactId:cid});
   if(box.isConnected&&box.textContent==='Loading…')box.innerHTML=timeline(result.events);
-}
-function board(){
-  return `<div class="kanban" style="--lanes:${data.stages.length}">`+data.stages.map((stage,i)=>{
-    const list=data.records.filter(x=>x.stage===stage);
-    return `<section class="lane" data-lane="${i}"><div class="between"><h3>${esc(stage)}</h3><small>${list.length}</small></div><p>${total(list)}</p>${list.map(r=>`<button class="tile" draggable="${me.role!=='Viewer'}" data-act="edit" data-val="${r.id}"><b>${esc(r.title||r.company||r.name)}</b><small>${esc(r.name)}${r.title&&r.company?' · '+esc(r.company):''}</small><br><b>${money(r.amount)}</b><br><br>${badge(r)}</button>`).join('')}</section>`;
-  }).join('')+'</div>';
 }
 let reportRange='all';
 const percentage=(part,whole)=>whole?(100*part/whole).toLocaleString('en-US',{maximumFractionDigits:1})+'%':'—';
@@ -585,13 +640,14 @@ function reports(){
     ${ownerFilter()}</div>
     <div class="grid stats report-stats">${stats.map(([name,value,note],i)=>`<div class="card ${i?'':'first'}">${name}<strong>${value}</strong><small>${note}</small></div>`).join('')}</div>
     <div class="stack reports">
+      ${data.leads.length?leadReport(data.leads.filter(r=>!queueOwner||String(r.owner)===queueOwner)):''}
       <section class="card"><h2>Monthly won deal value</h2>
       <p>${months[0].label} – ${months.at(-1).label} · ${data.cfg.currency} · Current month to date</p>
       <div class="trend">${months.map(m=>`<div class="month-value" data-month="${m.key}"><span>${m.label}</span>
         <div class="bar"><div style="width:${100*m.value/max}%"></div></div><b>${money(m.value)}</b></div>`).join('')}</div></section>
       ${missing.length?`<details class="card"><summary>${missing.length} closed without dates</summary>
       <p>Included only in all-time totals. Open a deal to add its close date.</p>${detail(missing)}</details>`:''}
-      <section class="card conversion"><h2>Lead conversion · All time</h2>
+      <section class="card conversion"><h2>Contact wins · All time</h2>
       <p>${allWon} contacts with a win out of ${leads} contacts.</p>
       <strong>${percentage(allWon,leads)}</strong>
       <div class="bar"><div style="width:${100*allWon/(leads||1)}%"></div></div></section>
@@ -617,11 +673,15 @@ function fieldRow(f={}){
 }
 function settings(){
   const c=data.cfg;
-  return `<form id="settings" class="stack">
+  return `<section class="card between wrap leadStrip"><div><h2>Lead management</h2><p>Set up enquiry forms, pipelines, scoring and conversion.</p></div>${btn('leadSettings','Lead settings')}</section><form id="settings"  class="stack">
     <section class="card stack"><h2>Business details</h2><div class="grid">
     ${input('Business name','name',c.name,'required maxlength="120"')}
-    ${select('Currency','currency',data.records.length?[c.currency]:['USD','GBP','EUR','CAD','AUD','PKR','AED','INR'],c.currency)}
-    </div><small>Currency is locked while the workspace has deals. The original template is ${esc(c.template)}.</small></section>
+    ${select('Currency','currency',data.records.length||data.leads.length||data.modules.some(m=>m.items.length)?[c.currency]:['USD','GBP','EUR','CAD','AUD','PKR','AED','INR'],c.currency)}
+    </div>
+    ${input('Industry','industry',c.industry,'required maxlength="40" list="industryNames"')}
+    <datalist id="industryNames">${Object.keys(data.industries).sort().map(k=>`<option value="${esc(k)}"></option>`).join('')}</datalist>
+    <small>Changing industry keeps your settings and adds new suggestions under Modules. Currency is locked while leads, deals or module records exist.</small>
+    ${!data.records.length&&!data.automation.rules.length?btn('usePreset','Load industry stages and field'):''}</section>
     <div class="grid settings-grid">
     <section class="card stack"><h2>Pipeline stages</h2><p>Rename or reorder up to eight middle stages. Move deals out of a stage before removing it.</p>
     <div><span class="badge">New</span></div>
@@ -638,6 +698,18 @@ function settings(){
 }
 function settingsAction(el){
   const action=el.dataset.act;
+  if(action==='usePreset'){
+    const form=el.form;
+    const name=form.elements.industry.value.trim().toLowerCase();
+    const key=Object.keys(data.industries).find(k=>k.toLowerCase()===name)||'Custom business';
+    const [field,...middle]=data.industries[key];
+    form.elements.field.value=field;
+    const list=form.querySelector('#stagesList');
+    list.innerHTML=middle.map(()=>stageRow()).join('');
+    list.querySelectorAll('input').forEach((input,i)=>input.value=middle[i]);
+    notice('Review the '+key+' defaults below, then save settings.');
+    return;
+  }
   if(action==='resetSettings'){paint();return}
   if(action==='discardRow'){el.closest('.config-row').remove();return}
   if(action==='moveUp'){
@@ -658,7 +730,7 @@ async function saveSettings(form,b){
     key:row.dataset.key,label:row.querySelector('input').value,
     type:row.dataset.type||row.querySelector('select').value
   }));
-  await api('settings',{revision:data.cfg.revision,name:b.name,currency:b.currency,field:b.field,middle,fields});
+  await api('settings',{revision:data.cfg.revision,name:b.name,industry:b.industry,currency:b.currency,field:b.field,middle,fields});
   await refresh();notice('Workspace settings saved');
 }
 function customInput(f,r){
@@ -921,7 +993,8 @@ function reminderRows(){
 }
 function remindersPage(){
   const {lead,rules}=data.automation;
-  return `<div class="stack"><section class="card" id="myInbox">${reminderRows()}</section>
+  return `<div class="stack"><section class="card" id="myInbox">${reminderRows()}</section>${moduleReminders()}
+    ${dueLeads().length?`<section class="card"><h2>Lead follow-ups · ${dueLeads().length}</h2>${moduleDatesList(dueLeads())}</section>`:''}
     ${owner?`<form id="automation" class="card stack"><h2>Workspace follow-ups</h2>
     ${input('Days of advance notice','lead',lead,'type="number" min="0" max="30" required')}
     <h3>Automatic tasks</h3><p>Enter a task to add it when a deal is created in or moves into a stage. Leave blank to disable. Imports and existing deals are unchanged. No emails are sent.</p>
@@ -933,13 +1006,14 @@ function remindersPage(){
 function updateInbox(inbox){
   data.inbox=inbox;
   const count=document.querySelector('#reminderCount'),box=document.querySelector('#myInbox');
-  if(count)count.textContent=inbox.items.length||'';
+  const total=inbox.items.length+dateNotices().length+dueLeads().length;
+  if(count)count.textContent=total||'';
   const bell=root.querySelector('.bell');
-  if(bell){bell.querySelector('i')?.remove();if(inbox.items.length)bell.insertAdjacentHTML('beforeend','<i></i>')}
+  if(bell){bell.querySelector('i')?.remove();if(total)bell.insertAdjacentHTML('beforeend','<i></i>')}
   if(box)box.innerHTML=reminderRows();
 }
 setInterval(async()=>{
-  if(!data||document.hidden)return;
+  if(!data||data.onboarding||document.hidden)return;
   const current=data,old=data.inbox;
   try{
     const inbox=await api('reminders');
@@ -949,22 +1023,55 @@ setInterval(async()=>{
     updateInbox(inbox);
   }catch{/* Keep the current view while offline. */}
 },60000);
+function workspaceRows(query=''){
+  return installation.spaces.filter(s=>[s.name,s.id,s.industry,s.suspended?'suspended':'active']
+    .join(' ').toLowerCase().includes(query.trim().toLowerCase())).map(s=>`
+    <div class="row wrap">
+      <div class="grow"><b>${esc(s.name)}</b> <small>#${s.id} · ${esc(s.industry||'Setup pending')}</small>
+        <small>${s.people} accounts · ${s.deals} deals</small></div>
+      <span class="badge ${s.suspended?'red':''}">${s.suspended?'Suspended':'Active'}</span>
+      ${s.protected?'<small>Administrator</small>':btn('manageWorkspace',s.suspended?'Reactivate':'Suspend',s.suspended?'':'warn',s.id)}
+    </div>`).join('')||empty('No matching workspaces.');
+}
+function manageWorkspace(id){
+  const space=installation.spaces.find(s=>s.id===id);
+  const action=space.suspended?'Reactivate':'Suspend';
+  modal.innerHTML=`<form id="workspaceAccess" class="stack" data-id="${id}">
+    <div class="between"><h2>${action} workspace</h2>${btn('close','Cancel','flat')}</div>
+    <b class="grow">${esc(space.name)} · #${id}</b>
+    <p>${space.suspended?'Members can sign in again. Previous invitations remain invalid.':'All members will be signed out and pending invitations revoked. Records will be kept.'}</p>
+    ${input('Your administrator password','current','','type="password" required autocomplete="current-password" maxlength="128"')}
+    ${msg}${submit(action+' workspace')}</form>`;
+  modal.showModal();
+}
 function adminPage(){
-  const {totals,spaces,backups}=installation;
-  return `<div class="stack"><section class="card stack"><h2>Installation</h2>
-    <p>${totals.org} workspaces · ${totals.member} accounts · ${totals.deal} deals · ${totals.session} sessions</p>
-    ${spaces.map(s=>`<div class="row"><span class="grow">${esc(s.name)}</span><small>${s.people} accounts · ${s.deals} deals</small></div>`).join('')}</section>
+  const {totals,spaces,backups,events,postgres}=installation;
+  const paused=spaces.filter(s=>s.suspended).length;
+  return `<div class="stack">
+    <div class="stats">${[['Active workspaces',totals.org-paused],['Suspended',paused],['Accounts',totals.member],['Deals',totals.deal]]
+      .map(([label,n],i)=>`<section class="card ${i?'':'first'}">${label}<strong>${n}</strong></section>`).join('')}</div>
+    <section class="card stack"><div class="between wrap"><h2>Workspaces</h2><small>${totals.session} active sessions · ${postgres?'PostgreSQL':'SQLite'}</small></div>
+      <input id="workspaceSearch" type="search" aria-label="Search workspaces" placeholder="Search by name, ID, industry or status">
+      <div id="workspaceRows">${workspaceRows()}</div>
+    </section>
+    <section class="card stack"><h2>Recent access changes</h2>
+      <div>${events.map(e=>`<div class="row"><span class="grow"><b>${esc(e.action)} · ${esc(e.name)} #${e.target}</b>
+        <small>${esc(e.actor)} · ${esc(e.at)}</small></span></div>`).join('')||empty('No access changes yet.')}</div>
+    </section>
+    ${postgres?'<section class="card"><h2>PostgreSQL backups</h2><p>Manage backups and recovery on the database host.</p></section>':`
     <section class="card stack"><div class="between wrap"><h2>Local backups</h2>${btn('backupNow','Back up now','primary')}</div>
     <p>Seven daily snapshots are kept on this device. Manual copies stay until removed. Use operations.py on the host to restore to a new database. Keep an additional copy off this device.</p>
-    ${backups.map(b=>`<div class="row"><span class="grow">${esc(b.name)}<small>${esc(b.at.replace('T',' '))} · ${Math.ceil(b.bytes/1024)} KB</small></span></div>`).join('')||empty('No snapshots yet.')}</section></div>`;
+    ${backups.map(b=>`<div class="row"><span class="grow">${esc(b.name)}<small>${esc(b.at.replace('T',' '))} · ${Math.ceil(b.bytes/1024)} KB</small></span></div>`).join('')||empty('No snapshots yet.')}</section>`}</div>`;
 }
-
 function section(){
   const rs=data.records;
+  if(moduleByKey(page))return modulePage(moduleByKey(page));
   switch(page){
+    case 'Leads':return leadPage();
+    case 'Modules':return modulesPage();
     case 'Overview':return overview();
     case 'Companies':return `<section class="card"><input type="search" id="companySearch" aria-label="Search companies" placeholder="Search by company, website or phone"><div id="companyList">${companies()}</div></section>`;
-    case 'Contacts':return `<section class="card"><input type="search" id="search" aria-label="Search contacts" placeholder="Search contacts and custom fields"><br><br><div class="scroll" id="table">${contacts(rs)}</div></section>`;
+    case 'Contacts':return `<section class="card"><input type="search" id="search" aria-label="Search contacts" placeholder="Search contacts and custom fields"><br><br><div class="scroll" id="table">${contacts([...rs,...data.leads])}</div></section>`;
     case 'Pipeline':return board();
     case 'Reports':return reports();
     case 'Calendar':return calendar();
@@ -981,16 +1088,21 @@ function section(){
   }
 }
 function paint(){
-  document.title=page+' · Daymark';
-  const nav=['Overview','Contacts','Companies','Pipeline','Follow-ups','Reminders','Calendar','Reports','Documents',...(owner?['Billing']:[]),...(can('import')?['Import']:[]),...(data.account.operator?['Admin']:[]),'Team','Activity',...(owner?['Settings']:[]),'Account'];
-  const hints={Billing:'Owner view · Manual payment records in '+data.cfg.currency,Documents:'Proposals, quotations and files linked to your deals.',Account:'Manage your own sign-in and recovery options.',Settings:'Changes apply to everyone in this workspace.',Reports:'Sales outcomes by close date and current owner.',Calendar:'Select a date to review or schedule follow-ups.','Overview':day(data.today)+' · '+data.cfg.name,'Contacts':'Open a contact’s history to review deals and record interactions.',Companies:'Manage companies and their linked contacts.','Pipeline':'Drag a card to move it, or open it to edit the stage.','Follow-ups':'Open a record to update the next action.','Import':'Review each row before saving.','Activity':'Last 40 workspace events','Team':'Workspace roles and invitations.',Admin:'Local installation administration.',Reminders:'Open deals assigned to you'+(owner?' and unassigned deals':'')+'. Snoozing leaves due dates unchanged.'};
-  root.innerHTML=`<div class="shell"><aside><div class="flex">${btn('allPages',icon('menu')+'<span class="sr">All pages</span>','allPages')}${logo}</div><div class="org"><b>${esc(data.cfg.name)}</b><small>${esc(data.cfg.template)}</small></div><nav>${nav.map(p=>({Overview:'Workspace',Reports:'Business',Team:'People & access'}[p]?'<div class="navLabel">'+({Overview:'Workspace',Reports:'Business',Team:'People & access'}[p])+'</div>':'')+btn('page',icon(p)+p+(p==='Reminders'?'<span id="reminderCount">'+(data.inbox.items.length||'')+'</span>':''),p===page?'active':'',p)).join('')}</nav><div class="bottom"><div class="flex">${avatar(me.name,0)}<div class="grow">${esc(me.name)}<small>${me.role} · Local pilot</small></div></div>${btn('logout',icon('exit')+'Sign out','exit')}</div></aside>
+  if(data.onboarding)return industrySetup();
+  const currentModule=moduleByKey(page);
+  const enabled=activeModules();
+  const reminders=data.inbox.items.length+dateNotices().length+dueLeads().length;
+  document.title=pageTitle(page)+' · Daymark';
+  const nav=['Overview',...(data.leadTypes.length?['Leads']:[]),...enabled.map(m=>m.key),...(owner?['Modules']:[]),'Contacts','Companies','Pipeline','Follow-ups','Reminders','Calendar','Reports','Documents',...(owner?['Billing']:[]),...(can('import')?['Import']:[]),...(data.account.operator?['Admin']:[]),'Team','Activity',...(owner?['Settings']:[]),'Account'];
+  const hints={Leads:'Track enquiries from first contact to conversion.',Modules:'Choose what your team can see and manage.',Billing:'Owner view · Manual payment records in '+data.cfg.currency,Documents:'Proposals, quotations and files linked to your deals.',Account:'Manage your own sign-in and recovery options.',Settings:'Changes apply to everyone in this workspace.',Reports:'Sales outcomes by close date and current owner.',Calendar:'Review module dates and schedule follow-ups.','Overview':day(data.today)+' · '+data.cfg.name,'Contacts':'Open a contact’s history to review deals and record interactions.',Companies:'Manage companies and their linked contacts.','Pipeline':me.role==='Viewer'?'Browse deals and lead pipelines.':'Drag cards or use Move to change stages.','Follow-ups':'Open a record to update the next action.','Import':'Review each row before saving.','Activity':'Last 40 workspace events','Team':'Workspace roles and invitations.',Admin:'Super admin · Manage workspace access and review activity.',Reminders:'Open deals assigned to you'+(owner?' and unassigned deals':'')+'. Snoozing leaves due dates unchanged.'};
+  root.innerHTML=`<div class="shell"><aside><div class="flex">${btn('allPages',icon('menu')+'<span class="sr">All pages</span>','allPages')}${logo}</div><div class="org"><b>${esc(data.cfg.name)}</b><small>${esc(data.cfg.industry||data.cfg.template)}</small></div><nav>${nav.map(p=>({Overview:'Workspace',Reports:'Business',Team:'People & access'}[p]?'<div class="navLabel">'+({Overview:'Workspace',Reports:'Business',Team:'People & access'}[p])+'</div>':'')+btn('page',icon(p)+esc(pageTitle(p))+(p==='Reminders'?'<span id="reminderCount">'+(reminders||'')+'</span>':''),p===page?'active':'',p)).join('')}</nav><div class="bottom"><div class="flex">${avatar(me.name,0)}<div class="grow">${esc(me.name)}<small>${me.role} · Local pilot</small></div></div>${btn('logout',icon('exit')+'Sign out','exit')}</div></aside>
     <div class="content"><div class="tools">
       ${btn('finder',icon('search')+'Search workspace <kbd>Ctrl K</kbd>','finder')}
-      <div class="flex">${btn('page',icon('Reminders')+'<span class="sr">Reminders</span>'+(data.inbox.items.length?'<i></i>':''),'bell','Reminders')}
+      <div class="flex">${btn('page',icon('Reminders')+'<span class="sr">Reminders</span>'+(reminders?'<i></i>':''),'bell','Reminders')}
       ${btn('page',avatar(me.name,0)+'<span class="sr">My account</span>','profile','Account')}</div>
-    </div><header class="between"><div><h1>${page}</h1><p>${esc(hints[page])}</p></div>
-    <div class="flex">${can('export')&&page==='Contacts'?btn('export',icon('Export')+'Export CSV'):''} ${page==='Companies'?btn('company',icon('plus')+'Add company','primary',0):['Settings','Account','Documents','Billing','Admin'].includes(page)?'':btn('edit',icon('plus')+'Add contact','primary')}</div></header>${section()}</div></div>`;
+    </div><header class="between"><div><h1>${esc(pageTitle(page))}</h1><p>${esc(currentModule?data.cfg.industry||data.cfg.template:hints[page])}</p></div>
+    <div class="flex">${can('export')&&page==='Contacts'?btn('export',icon('Export')+'Export CSV'):''} ${page==='Pipeline'?pipelineActions():page==='Leads'?(me.role==='Viewer'?'':btn('leadOpen',icon('plus')+'New lead','primary',0)):currentModule?(currentModule.editable?btn('moduleItem',icon('plus')+'Add record','primary',page):''):page==='Modules'?btn('configureModule',icon('plus')+'New module','primary'):page==='Companies'?btn('company',icon('plus')+'Add company','primary',0):['Settings','Account','Documents','Billing','Admin'].includes(page)?'':btn('edit',icon('plus')+'Add contact','primary')}</div></header>${section()}</div></div>`;
+  if(page==='Pipeline')restorePipeline();
   const menu=root.querySelector('nav'),selected=menu.querySelector('.active');
   selected?.setAttribute('aria-current','page');
   if(selected&&menu.scrollHeight>menu.clientHeight)menu.scrollTop=selected.offsetTop-menu.offsetTop-menu.clientHeight/2;
@@ -1002,11 +1114,15 @@ async function refresh(){
   const entering=!data;
   data=await api('state');
   if(entering&&location.hash&&!homeSections.has(location.hash.slice(1)))history.replaceState(null,'',location.pathname);
+  if(data.onboarding)return industrySetup();
+  data.moduleDates=collectModuleDates();
   data.byContact=indexDeals(data.records,'contactId');
   data.byCompany=indexDeals(data.records,'companyId');
   me=data.staff.find(x=>x.id===data.me);owner=me.role==='Owner';
   document.body.classList.toggle('viewer',me.role==='Viewer');
-  if((!owner&&['Settings','Billing'].includes(page))||(page==='Import'&&!can('import'))||(page==='Admin'&&!data.account.operator))page='Overview';
+  if(page==='Leads'&&!data.leadTypes.length)page='Overview';
+  if(page.startsWith('mod_')&&!moduleByKey(page)?.enabled)page='Overview';
+  if((!owner&&['Settings','Billing','Modules'].includes(page))||(page==='Import'&&!can('import'))||(page==='Admin'&&!data.account.operator))page='Overview';
   if(page==='Admin')installation=await api('adminOverview');
   paint();
 }
@@ -1029,8 +1145,9 @@ function edit(id,index,draft={}){
   const r=data.records.find(x=>x.id===id)||{owner:data.me,stage:'New',...draft};
   editing=r;
   modal.innerHTML=`<form class="stack" id="record">
-    <div class="between"><h2>${id?'Edit contact and deal':r.contactId?'Add deal':'Add contact'}</h2>${btn('close','Close '+icon('x'),'flat')}</div>
-    <div class="grid">
+    <div class="between"><h2>${id?'Edit contact and deal':r.contactId?'Add deal':page==='Pipeline'?'New deal':'Add contact'}</h2>${btn('close','Close '+icon('x'),'flat')}</div>
+    ${!id&&!r.contactId&&page==='Pipeline'?select('Contact','dealContact',[[0,'New contact'],...leadPeople().map(c=>[c.contactId,c.name+' · '+c.email])],r.contactId):''}
+    <div class="grid" id="dealPerson">
     ${!id&&r.contactId?`<div class="grow"><b>${esc(r.name)}</b><small>${esc(r.email)}</small></div>`:`
     ${input('Contact name','name',r.name,'required')}${input('Email','email',r.email,'type="email" required')}
     ${input('Company','company',r.company,'list="companyNames" maxlength="254"')}
@@ -1049,7 +1166,15 @@ function edit(id,index,draft={}){
     <small>Assigned to the deal owner. Save to apply changes.</small>
     <div id="tasks">${r.tasks?.length?r.tasks.map(t=>taskRow(t,true)).join(''):taskRow()}</div></section>
     <label>Notes<textarea name="notes" rows="3" maxlength="2000">${esc(r.notes)}</textarea></label>
-    ${msg}<div class="between wrap"><div>${owner&&id?btn('remove',linkedDeals(r.contactId).length>1?'Delete deal':'Delete contact','warn'):''}</div>${submit(!id&&r.contactId?'Save deal':'Save contact')}</div></form>`;
+    ${msg}<div class="between wrap"><div>${owner&&id?btn('remove',linkedDeals(r.contactId).length>1||data.leads.some(l=>l.contactId===r.contactId)?'Delete deal':'Delete contact','warn'):''}</div>${submit(page==='Pipeline'||(!id&&r.contactId)?'Save deal':'Save contact')}</div></form>`;
+  const contact=modal.querySelector('[name=dealContact]');
+  if(contact)contact.onchange=()=>{
+    const box=modal.querySelector('#dealPerson');
+    editing.contactId=Number(contact.value)||undefined;
+    box.hidden=!!editing.contactId;
+    for(const el of box.querySelectorAll('input,select'))el.disabled=box.hidden;
+    modal.querySelector('[name=title]').required=box.hidden;
+  };
   if(me.role==='Viewer')modal.querySelectorAll('input,textarea,select').forEach(el=>el.disabled=true);
   modal.showModal();
   if(index!==undefined&&index!==null)modal.querySelectorAll('.task')[Number(index)]?.querySelector('input').focus();
@@ -1108,7 +1233,11 @@ async function reviewRows(){
     </tbody></table></div>`;
 }
 async function act(a,v,index){
+  if(['pipeAdd','pipeConfigure','pipeClear','pipeJump'].includes(a))return pipelineAction(a,v);
+  if(a.startsWith('lead')||a==='addLeadField')return leadAction(a,v);
+  if(['moduleItem','configureModule','moduleUp','moduleDown','addModuleField','deleteModuleItem','moduleFilter'].includes(a))return moduleAction(a,v);
   if(a==='access')return editAccess(Number(v));
+  if(a==='manageWorkspace')return manageWorkspace(Number(v));
   if(a==='backupNow'){
     const result=await api(a);
     if(page==='Admin'){installation=result;paint();notice('Verified local backup saved')}
@@ -1143,12 +1272,13 @@ async function act(a,v,index){
     await api(a);await refresh();notice('Other sessions signed out');return;
   }
   if(a==='allPages'){
-    modal.innerHTML=`<div class="between"><h2>All pages</h2>${btn('close','Close','flat')}</div><div id="matches" class="pageGrid">${[...root.querySelectorAll('nav button')].map(b=>btn('page',icon(b.dataset.val)+b.dataset.val,b.dataset.val===page?'primary':'',b.dataset.val)).join('')}</div>`;
+    modal.innerHTML=`<div class="between"><h2>All pages</h2>${btn('close','Close','flat')}</div><div id="matches" class="pageGrid">${[...root.querySelectorAll('nav button')].map(b=>btn('page',icon(b.dataset.val)+esc(pageTitle(b.dataset.val)),b.dataset.val===page?'primary':'',b.dataset.val)).join('')}</div>`;
     modal.showModal();return;
   }
   if(a==='finder')return openFinder();
   if(a==='previewFeature')return showPreview(Number(v));
   if(a==='workspace'||a==='pipelineLink'){
+    if(a==='pipelineLink')selectPipeline('');
     page=a==='pipelineLink'?'Pipeline':'Overview';
     window.scrollTo(0,0);
     history.replaceState(null,'',location.pathname);
@@ -1191,7 +1321,7 @@ async function act(a,v,index){
   if(['sendMail','discardDraft','downloadDraft'].includes(a))return mailAction(a,Number(v));
   if(a==='customer')return customer(Number(v));
   if(a==='addDeal'){
-    const r=linkedDeals(Number(v))[0];
+    const r=leadPeople().find(x=>x.contactId===Number(v));
     return edit(0,null,{name:r.name,email:r.email,contactId:r.contactId});
   }
   if(a==='removeCompany'&&confirm('Delete this unlinked company?')){
@@ -1200,7 +1330,7 @@ async function act(a,v,index){
   }
   if(a==='edit')return edit(Number(v),index);
   if(a==='close')return modal.close();
-  if(a==='remove'&&confirm(linkedDeals(editing.contactId).length>1?'Permanently delete this deal only?':'Permanently delete the last deal, contact and customer history?')){
+  if(a==='remove'&&confirm(linkedDeals(editing.contactId).length>1||data.leads.some(l=>l.contactId===editing.contactId)?'Permanently delete this deal only?':'Permanently delete the last deal, contact and customer history?')){
     await api('remove',{...editing,keepContact:linkedDeals(editing.contactId).length>1});modal.close();await refresh();notice('Deleted');
   }
   if(a==='invite'){
@@ -1231,6 +1361,8 @@ async function act(a,v,index){
 }
 document.addEventListener('click',async e=>{
   const el=e.target.closest('[data-act]');if(!el||el.disabled)return;
+  if(el.dataset.act==='removeLeadField'){el.closest('.leadField').remove();leadConditions();return}
+  if(el.dataset.act==='removeModuleField'){el.closest('.moduleField').remove();return}
   if(el.dataset.act==='removeLine'){
     const row=el.closest('.doc-line');
     if(row.parentElement.children.length===1){row.querySelector('input').focus();return}
@@ -1238,6 +1370,7 @@ document.addEventListener('click',async e=>{
   }
   if(el.closest('#settings'))return settingsAction(el);
   if(el.dataset.act==='discardTask'){el.closest('.task').remove();return}
+  if(page==='Overview'&&el.dataset.val==='Pipeline'&&el.closest('.card'))selectPipeline('');
   if(el.closest('#matches'))modal.close();
   el.disabled=true;
   try{await act(el.dataset.act,el.dataset.val,el.dataset.index)}catch(err){error(err)}finally{el.disabled=false}
@@ -1247,7 +1380,21 @@ document.addEventListener('submit',async e=>{
   const form=e.target, b=Object.fromEntries(new FormData(form));
   const button=form.querySelector('button.primary');button.disabled=true;
   try{
-    if(form.id==='automation'){
+    if(['saveLead','saveLeadType','convertLead','leadNote'].includes(form.id)){
+      await submitLead(form,b);
+    }else if(form.id==='chooseIndustry'){
+      await api(form.id,{template:b.template,industry:b.industry,selectedModules:new FormData(form).getAll('selectedModules')});
+      page=b.inviteTeam?'Team':'Overview';
+      await refresh();
+    }else if(['saveModule','saveModuleItem'].includes(form.id)){
+      await submitModule(form,b);
+    }else if(form.id==='workspaceAccess'){
+      const org=Number(form.dataset.id);
+      const space=installation.spaces.find(s=>s.id===org);
+      const updated=await api('workspaceAccess',{org,suspended:!space.suspended,current:b.current});
+      modal.close();
+      if(page==='Admin'){installation=updated;paint();notice('Workspace access updated')}
+    }else if(form.id==='automation'){
       const rules=data.stages.slice(0,-2).map((stage,i)=>({stage,step:b['step'+i].trim(),days:Number(b['days'+i])})).filter(r=>r.step);
       await api('automation',{revision:data.automation.revision,lead:Number(b.lead),rules});
       await refresh();notice('Automation saved');
@@ -1276,7 +1423,7 @@ document.addEventListener('submit',async e=>{
     }else if(form.id==='record'){
       delete b.next;delete b.due;delete b.done;
       await api('save',{id:editing.id,version:editing.version,contactId:editing.contactId,...b,owner:Number(b.owner),tasks:readTasks(form)});
-      modal.close();await refresh();notice(!editing.id&&editing.contactId?'Deal added':'Contact saved');
+      modal.close();await refresh();notice(page==='Pipeline'?'Deal saved':!editing.id&&editing.contactId?'Deal added':'Contact saved');
     }else{await api(form.id,b);await refresh()}
   }catch(err){error(err)}finally{button.disabled=false}
 });
@@ -1284,13 +1431,17 @@ document.addEventListener('input',e=>{
   if(e.target.closest('#docLines'))updateDocTotal();
   if(e.target.name==='billQuery')filterInvoices();
   if(e.target.name==='docSearch')filterDocuments();
+  if(e.target.id==='leadQuery')filterLeads();
+  if(e.target.id==='moduleSearch')filterModule();
+  if(e.target.id==='workspaceSearch')document.querySelector('#workspaceRows').innerHTML=workspaceRows(e.target.value);
   if(e.target.id==='companySearch')document.querySelector('#companyList').innerHTML=companies(e.target.value.trim().toLowerCase());
   if(e.target.id==='search'){
     const q=e.target.value.trim().toLowerCase();
-    document.querySelector('#table').innerHTML=contacts(data.records.filter(r=>[r.name,r.company,r.email,r.title,r.detail,...data.cfg.fields.map(f=>r[f.key])].join(' ').toLowerCase().includes(q)));
+    document.querySelector('#table').innerHTML=contacts([...data.records,...data.leads].filter(r=>[r.name,r.company,r.email,r.title,r.detail,...data.cfg.fields.map(f=>r[f.key])].join(' ').toLowerCase().includes(q)));
   }
 });
 document.addEventListener('change',e=>{
+  if(['leadOwner','leadStatus','leadPipeline'].includes(e.target.name))filterLeads();
   if(e.target.name==='billStatus')filterInvoices();
   if(e.target.name==='docStatus')filterDocuments();
   if(e.target.name==='reportRange'){reportRange=e.target.value;paint();return}
@@ -1318,16 +1469,5 @@ document.addEventListener('change',e=>{
     });
   }
   if(e.target.name==='queueOwner'){queueOwner=e.target.value;paint()}
-});
-document.addEventListener('dragstart',e=>{if(e.target.matches('.tile'))e.dataTransfer.setData('text/plain',e.target.dataset.val)});
-document.addEventListener('dragover',e=>{const el=e.target.closest('.lane');if(el){e.preventDefault();el.classList.add('over')}});
-document.addEventListener('dragleave',e=>e.target.closest('.lane')?.classList.remove('over'));
-document.addEventListener('dragend',()=>document.querySelectorAll('.over').forEach(x=>x.classList.remove('over')));
-document.addEventListener('drop',async e=>{
-  const el=e.target.closest('.lane');if(!el)return;
-  e.preventDefault();el.classList.remove('over');
-  const r=data.records.find(x=>x.id===Number(e.dataTransfer.getData('text/plain')));
-  if(!r)return;
-  try{await api('save',{...r,stage:data.stages[el.dataset.lane]});await refresh()}catch(err){error(err)}
 });
 refresh().then(()=>{if(homeSections.has(location.hash.slice(1)))routeHome()}).catch(e=>{routeHome();if(e.message!=='Sign in to continue.')error(e)});

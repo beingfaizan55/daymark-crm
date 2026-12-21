@@ -1,8 +1,39 @@
 # Daymark | Seven-day CRM pilot
 
-**Goal** — A small agency can start from scratch or preview an import, assign responsibility for a proposal and find its next follow-up. Use fictional data only. This is a single-computer prototype.
+**Goal** — A team in any industry can start from scratch or preview an import, assign responsibility for a proposal and find its next follow-up. Use fictional data only. This is a single-computer prototype.
 
 [Progress tracker](FEATURE_STATUS.md) · [Development plan](DEVELOPMENT_PLAN.md) · [Architecture](ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [Pilot guide](PILOT_GUIDE.md)
+
+## Lead management and multiple pipelines
+
+Open **Pipeline** to switch between **Deals** and the pipeline for each lead type. Workspace owners can choose **+ New lead pipeline…** in the selector to create a lead type and define its stages, fields and conversion rules. Use the plus button in an open stage to add a record there. Drag a card or use its stage menu to move it. Choosing **Converted** opens the conversion form for a qualified lead.
+
+1. Open **Leads → New lead**. Pick a type to load its form and stages. New contacts require a name and email. If the email matches an existing contact, select that contact to add a separate enquiry. The name and email stay shared. Phone, WhatsApp, requirements, priority, estimated value and follow-up belong to the enquiry.
+2. For an example, choose Real estate when creating a workspace. Create a Buyer lead, set Payment to Financing and enter the down payment. Selecting Cash hides that question. Add a Tenant lead for the same contact. Open **Contacts → History** to see both.
+3. Switch between **List** and **Board**. Filter by pipeline, owner, search term or status. Drag a card or edit its stage in the form. Lost leads can be reopened. Each lead has an activity history and one current next action. Add interactions with **Log interaction**. These entries record past activity and do not send messages.
+4. Complete enough visible fields to reach the qualification score, save, reopen and choose **Convert lead**. Confirm creation of a new deal or a module record. Matching module fields are suggested by label and type. A converted lead is retained with its history and cannot convert twice. Deal conversion carries the estimate, owner, notes and next action. Module conversion uses the first stage and requires edit access to that module.
+5. Check **Follow-ups**, **Calendar**, **Reminders** and **Reports**. Conversion means that an enquiry created a destination record. Deal wins are tracked separately.
+
+Owners can open **Leads → Lead settings** to add types and edit forms. Each type has one named pipeline with up to ten open stages, plus Converted and Lost. Configure sources, initial follow-up, automatic assignment and destination. Choose round robin to rotate through active owners, managers and members. A manual assignee overrides the automatic rule. Viewers have read-only access. The team shares leads across the workspace.
+
+Add up to 20 fields per type. Text, number, currency, date, time and choice fields are supported. Specify a point value for a completed answer, optionally limited to an exact match. A conditional field uses an earlier choice and a matching option. Hidden answers are excluded on save. New rules apply to open leads. Check that your threshold can be reached with the combinations of choices you allow.
+
+Existing workspaces get presets on next access. The 26 industries and the custom business option have 57 starter types in total. If a suggested module is disabled at setup, its type defaults to deal conversion. Owners can change the destination later. Existing deals and the CSV deal import keep their previous behavior. Lead-only records are excluded from deal CSV exports. Use a database backup for complete recovery.
+
+## Phase 2 · Industry dashboards and modules
+
+New owners choose which modules to enable during industry setup. Select **Go to team invitations after setup** to open Team and generate a one-time invitation. Existing workspaces start with the modules for their saved industry. **Settings** changes preserve configured modules and add suggestions for a new industry in the disabled state.
+
+- Open **Overview** to see module counts, status breakdowns, selected totals and recent updates. Use the plus button on a card to create a record. Open a module to filter by stage, search or edit. Ctrl+K or Cmd+K also finds module names and records.
+- Owners can use **Modules → New module** or **Configure** to change the name, workflow, visibility and permissions. The up and down buttons set sidebar and dashboard order. Disabling a module keeps the records. Re-enable it to restore access.
+- Every record has a name, stage, optional CRM contact and notes. Add up to 12 required or optional text, number, currency, date or time fields. Existing types are fixed. Clear stored values before removing a field and move records before deleting a stage. Currency is locked while deals or module records exist.
+- Managers and members can have edit, view or no access. Viewers can have view or no access. Only owners can delete records. Roles apply to an entire module. Changes take effect on the next request.
+- **Calendar → Everyone** shows dates from all visible modules alongside follow-ups. **Reminders** includes dates from today through the configured advance window. Dates include all statuses and refresh on navigation. These are in-app notices.
+- The industry presets are configurable records and dashboards. They do not process point-of-sale payments, automatically reconcile inventory or provide regulated medical systems.
+
+## Phase 1
+
+The default launcher keeps the local SQLite database. For PostgreSQL installation, SQLite import, administrator access, test automation and HTTPS staging, see the [deployment guide](POSTGRES.md).
 
 ## Start
 
@@ -11,6 +42,14 @@
 3. Open http://127.0.0.1:8000 if your browser does not open. Keep the terminal running. Stop with Ctrl+C.
 
 For manual setup in an existing virtual environment, run `python -m pip install -r requirements.txt` then `python main.py`. Run tests with `python -m unittest -v` from that environment. Tests use a separate temporary database.
+
+## Choose an industry
+
+Create a workspace and choose your industry after sign-in. Each workspace is a separate tenant with its own records, members, settings and sales pipeline. Owners can preview the starting stages and deal field, or select **Other · Enter your own** for a custom industry. An unfinished setup resumes on the next sign-in. Invited users join their team’s existing workspace. Each email belongs to one workspace.
+
+Owners upgrading an existing workspace confirm the industry once. Their stages, fields, deals and automations stay intact. Change the industry name later in **Settings**. For workspaces without deals or automation rules, **Load industry stages and field** previews replacement defaults before saving. Custom industries start with Qualified, Offer and a Category field.
+
+This remains a local pilot. Use fictional data and keep sensitive or regulated records out of the pilot.
 
 ## Getting around
 
@@ -32,7 +71,7 @@ Press Ctrl+K or Cmd+K to search contacts, emails, deal titles, companies and pag
 - Open **Companies** to save a company independently with a phone number, website and notes. Select the company and choose **Add contact**. Typing a company name in a contact form also creates or links the company. Names match without regard to case within your workspace.
 - In **Contacts**, select **History** on a row to see all of that person's deals and interactions. Select **Add deal** and give the new opportunity a title. Each deal has its own owner, value, stage, template detail, notes and follow-ups. Name, email, company and extra contact fields are shared.
 - Choose **Log an interaction** to record a call, meeting, email or note. This records a past interaction locally. No message is sent. The timeline also shows recorded deal changes. Older records start with a migration entry.
-- Owners may delete an unlinked company or an individual deal. Deleting the final deal also deletes that contact and history after confirmation. The company remains.
+- Owners may delete an unlinked company or an individual deal. Deleting the final deal preserves a contact linked to a lead. Otherwise it deletes that contact and history after confirmation. The company remains.
 - Before upgrading another installation, stop Daymark and privately copy pilot.sqlite3. This version upgrades the database on startup. Keep the previous version with its original database if you need to roll back.
 
 ## Invoices and payment records
@@ -95,7 +134,7 @@ python operations.py restore "private-backups/pilot.sqlite3/SNAPSHOT.sqlite3" re
 python operations.py revoke owner@example.test
 ```
 
-Refresh to see **Admin** after designation. It shows workspace names and counts, lists backups and creates manual snapshots. There is no web restore or database download. For a custom database use DAYMARK_DB or pass --db PATH before the command.
+Refresh to see **Admin** after designation. It shows workspace names, industries, counts and access changes. Search for a workspace and confirm your administrator password to suspend or reactivate it. Suspension signs everyone in the target workspace out and revokes invitations. Administrator workspaces are protected. SQLite installations also list backups and create manual snapshots. There is no web restore or database download. For a custom database use DAYMARK_DB or pass --db PATH before the command.
 
 The server takes a daily snapshot while running, checking on startup and every 15 minutes. Seven automatic snapshots are retained per database. Manual copies remain until deleted. Keep a separate protected off-device copy. These files contain business data and password hashes and are unencrypted. Restore only trusted snapshots to a new path. Sessions, invitations, recovery codes and installation administrator grants are cleared. Sign in with the password as of the snapshot, reissue codes and designate the operator again. See the [recovery rehearsal](PILOT_GUIDE.md#recovery-rehearsal).
 
@@ -123,18 +162,18 @@ Open **Calendar** to see pending follow-ups on open deals. Select a day or use *
 
 Use **Reports** to filter closed outcomes by date and current owner. The last 3, 6 or 12 months include the current month to date. All time includes undated deals and shows the six most recent months in the chart.
 
-- Win rate divides won deals by all closed deals in the selection. Lead conversion divides unique contacts with at least one win by all distinct contacts for the selected owner across all dates. A dash means the denominator is zero.
+- Win rate divides won deals by all closed deals in the selection. Contact wins divides unique contacts with a win by distinct contacts with deals for the selected owner across all dates. Lead pipeline conversion uses converted enquiries divided by all enquiries of that type. A dash means the denominator is zero.
 - Won deal values are estimates in the workspace currency. Owners can separately record invoice payments in Billing. Team results use current owners and values. Reassigning, reopening or deleting a deal changes the report.
 - Moving an open deal to Won or Lost defaults its close date to today. Reopening clears the date. CSV accepts an optional **Close date** in YYYY-MM-DD format for closed deals. Dates after today are rejected. Select a deal under **closed without dates** to supply missing history. Contact exports include the close date.
 
 ## Limits and storage
 
-- Four templates provide the initial stages and a text field. One currency per workspace. Dates use the computer running the server. Amounts are estimates for sales tracking.
+- Industry templates provide the initial stages and a text field. One currency per workspace. Dates use the computer running the server. Amounts are estimates for sales tracking.
 - A contact may have several deals. Each deal supports up to 100 follow-ups including completed work. All follow-ups share the deal owner. Members can add, edit and complete tasks. Owners can also remove saved tasks. Email is required and unique per workspace. Each sign-in email can belong to one organization.
 - Upload UTF-8 CSV with headers, at most 100 columns, 500 nonblank data rows and 500 KB. Match Name and Email once each. Ignore unwanted columns. Select **Preview rows** after each mapping change. Use **Show skipped rows only** to inspect issues. Correct source values in the original file and upload again. **Cancel import** discards the preview. Save Excel sheets as CSV first. For non-marketing templates, substitute a valid stage for Discovery or Proposal if present. Blank stages become New. Use numeric amounts without symbols and YYYY-MM-DD dates. Imported records are assigned to the importer.
 - CSV exports produce one row per deal with an optional Deal title. Imports add new contacts and their first deal only. Repeated email addresses are skipped. Add repeat deals from History. CSV imports create at most one follow-up per deal. Contact exports include only the earliest pending action and exclude other tasks, users, assignees, invitations and activity history. Formula-like text receives an apostrophe on export. An export is not a database backup.
 - Records, local sessions and sample workspaces persist in pilot.sqlite3 on this computer. Sign out on shared devices. With the app stopped, move this database to a private location to start fresh. Do not share the database or .venv.
-- The FastAPI server binds to loopback. Workspace separation is enforced in the application over SQLite. No public hosting, database-level row security, independent security review, managed off-device recovery, email verification, email-based resets, guaranteed delivery or payment processing. Do not publish this server or use live customer data.
+- The FastAPI server binds to loopback. Workspace separation is enforced in the application over SQLite. The optional PostgreSQL backend adds row security for CRM data. No public hosting, independent security review, managed off-device recovery, email verification, email-based resets, guaranteed delivery or payment processing. Do not publish this server or use live customer data.
 - The front end uses ordinary JavaScript and CSS without a build step. The server is in main.py. Daymark is a working name.
 
 ## One week of work for a solo founder

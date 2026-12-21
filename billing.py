@@ -77,8 +77,8 @@ def issue(db,user,b,cfg,records,text,check_date):
             "Use an issue date through today and a due date on or after it.")
     require(doc["total"]>0,"Invoice total must be positive.")
     doc.update(kind="Invoice",created=issued,due=due,author=user["name"],payments=[])
-    return db.execute("INSERT INTO invoice(org,deal,source,request_id,data) VALUES(?,?,?,?,?)",
-                      (org,deal,source,token,json.dumps(doc))).lastrowid
+    return db.execute("INSERT INTO invoice(org,deal,source,request_id,data) VALUES(?,?,?,?,?) RETURNING id",
+                      (org,deal,source,token,json.dumps(doc))).fetchone()["id"]
 
 
 def handle(db,user,action,b,cfg,records,text,check_date):
